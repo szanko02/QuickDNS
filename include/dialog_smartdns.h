@@ -49,6 +49,7 @@ public:
         const std::vector<DnsProfile>& profiles,
         const std::string& currentActiveId = "",
         bool isDarkMode = true,
+        UiStyle uiStyle = UiStyle::Graphite,
         ConfigManager* pConfig = nullptr
     );
 
@@ -62,6 +63,7 @@ private:
         const std::vector<DnsProfile>& profiles,
         const std::string& currentActiveId,
         bool isDarkMode,
+        UiStyle uiStyle = UiStyle::Graphite,
         ConfigManager* pConfig = nullptr
     );
     ~SmartDnsDialog();
@@ -88,10 +90,13 @@ private:
     LRESULT handle_message(HWND hWnd, UINT uMsg, WPARAM wParam, LPARAM lParam);
     LRESULT handle_list_message(HWND hWnd, UINT uMsg, WPARAM wParam, LPARAM lParam);
 
+    RECT get_search_box_rect() const;
     void reposition_controls();
     void recalculate_item_layouts();
     int calculate_item_height(Gdiplus::Graphics& g, const SmartDnsEntry& entry, int cardWidth) const;
-    Gdiplus::RectF get_website_pill_rect(Gdiplus::Graphics& g, int cardWidth, int cardY) const;
+    Gdiplus::RectF get_website_link_rect(int cardWidth, int cardY) const;
+    std::wstring format_endpoints_line(const SmartDnsEntry& entry) const;
+    std::wstring format_verified_line(const SmartDnsEntry& entry, const ColorPalette& pal, Gdiplus::Color& outColor) const;
     int get_item_at_point(int mouseY, int& outItemY) const;
     void draw_card_item(Gdiplus::Graphics& g, size_t index, int y, int width, int height, bool isSelected, bool isHovered);
     void draw_custom_button(DRAWITEMSTRUCT* pDis);
@@ -121,31 +126,25 @@ private:
     std::wstring m_statusText;
     bool m_searchEditFocused = false;
     bool m_searchEditHovered = false;
+    bool m_listFocused = false;
 
     bool m_isDarkMode = true;
+    UiStyle m_uiStyle = UiStyle::Graphite;
     HBRUSH m_hbrBg = nullptr;
     HBRUSH m_hbrCard = nullptr;
+    HBRUSH m_hbrInput = nullptr;
 
     HFONT m_hFontRegular = nullptr;
-    HFONT m_hFontBold = nullptr;
-    HFONT m_hFontHeader = nullptr;
-    HFONT m_hFontMonospace = nullptr;
-    HFONT m_hFontSmall = nullptr;
-    HFONT m_hFontSmallBold = nullptr;
+    HFONT m_hFontSemibold = nullptr;
 
-    // Cached GDI+ fonts for zero per-frame font allocations
-    std::unique_ptr<Gdiplus::FontFamily> m_gpFontFamily;
-    std::unique_ptr<Gdiplus::FontFamily> m_gpDisplayFamily;
-    std::unique_ptr<Gdiplus::Font> m_gpHeaderTitle;
-    std::unique_ptr<Gdiplus::Font> m_gpHeaderSub;
-    std::unique_ptr<Gdiplus::Font> m_gpHeaderLbl;
-    std::unique_ptr<Gdiplus::Font> m_gpHeaderStatus;
+    // Cached GDI+ fonts (Segoe UI Variable Text + Cascadia Mono, weights 400 & 600 only)
+    std::unique_ptr<Gdiplus::Font> m_gpTitle;
+    std::unique_ptr<Gdiplus::Font> m_gpBody;
     std::unique_ptr<Gdiplus::Font> m_gpCardTitle;
-    std::unique_ptr<Gdiplus::Font> m_gpCardBadge;
-    std::unique_ptr<Gdiplus::Font> m_gpCardSub;
-    std::unique_ptr<Gdiplus::Font> m_gpCardCatHeader;
-    std::unique_ptr<Gdiplus::Font> m_gpCardTag;
-    std::unique_ptr<Gdiplus::Font> m_gpCardLink;
+    std::unique_ptr<Gdiplus::Font> m_gpSmall;
+    std::unique_ptr<Gdiplus::Font> m_gpMono;
+    std::unique_ptr<Gdiplus::Font> m_gpMonoSmall;
+    float m_websiteLinkWidth = 0.0f;
 
     std::vector<SmartDnsEntry> m_allEntries;
     std::vector<size_t> m_filteredIndices;
@@ -157,6 +156,7 @@ private:
 
     int m_selectedIndex = 0;
     int m_hoveredIndex = -1;
+    int m_hoveredLinkIndex = -1;
     int m_scrollOffset = 0;
     int m_wheelAccum = 0;
     bool m_isDraggingScroll = false;

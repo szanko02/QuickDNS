@@ -17,7 +17,7 @@
 #define IDC_STATUS_DNS_VAL          1012
 #define IDC_BTN_BENCHMARK           1015
 #define IDC_GRAPH_VIEW              1016
-#define IDC_STATUS_PING             1017
+#define IDC_STATUS_MATCH            1017
 #define IDC_BTN_THEME_TOGGLE        1020
 #define IDC_EDIT_PROFILE_IP         1021
 #define IDC_EDIT_PROFILE_DOH        1022
@@ -28,6 +28,7 @@
 #define IDC_BTN_CHECK_UPDATE        1027
 #define IDC_BTN_WIN_NETWORK         1028
 #define IDC_BTN_AI_CHECK            1029
+#define IDC_BTN_NOTIFICATIONS       1031
 
 // Add Profile Dialog Controls
 #define IDC_EDIT_NAME               1101
@@ -60,6 +61,7 @@
 #define IDM_TRAY_EXIT               2004
 #define IDM_TRAY_VERIFY_SMARTDNS    2005
 #define IDM_TRAY_CHECK_UPDATE       2006
+#define IDM_TRAY_NOTIFICATIONS      2007
 #define IDM_TRAY_PRESET_FIRST       2100
 #define IDM_TRAY_PRESET_LAST        2199
 

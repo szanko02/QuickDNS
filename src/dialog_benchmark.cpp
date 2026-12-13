@@ -31,9 +31,28 @@ namespace {
 
     constexpr int DIALOG_CLIENT_WIDTH  = 900;
     constexpr int DIALOG_CLIENT_HEIGHT = 720;
+    constexpr int DIALOG_MIN_WIDTH     = 760;
+    constexpr int DIALOG_MIN_HEIGHT    = 560;
 
-    constexpr int ROW_HEIGHT_BASE = 48;
-    constexpr int ROW_GAP_BASE    = 6;
+    constexpr int ROW_HEIGHT_BASE = 52;
+    constexpr int ROW_GAP_BASE    = quickdns::UiMetrics::SPACE_4;
+
+    constexpr int TOOLBAR_TOP_BASE       = 68;
+    constexpr int TOOLBAR_HEIGHT_BASE    = 88;
+    constexpr int TOOLBAR_PAD_BASE       = quickdns::UiMetrics::SPACE_8;
+    constexpr int TOOLBAR_ROW1_Y_BASE    = 76;
+    constexpr int TOOLBAR_ROW2_Y_BASE    = 116;
+    constexpr int TOOLBAR_LABEL_COL_BASE = 64;
+
+    constexpr int VERDICT_TOP_BASE       = 168;
+    constexpr int VERDICT_HEIGHT_BASE    = 56;
+
+    constexpr int COL_HEADER_TOP_BASE    = 236;
+    constexpr int LIST_TOP_BASE          = 260;
+
+    constexpr int FOOTER_GAP_BASE           = quickdns::UiMetrics::GROUP_GAP;
+    constexpr int FOOTER_BTN_H_BASE         = quickdns::UiMetrics::ROW_DEFAULT;
+    constexpr int FOOTER_MARGIN_BOTTOM_BASE = quickdns::UiMetrics::SPACE_20;
 
     constexpr UINT WM_APP_BENCHMARK_PING_UPDATE  = WM_APP + 20;
     constexpr UINT WM_APP_BENCHMARK_TIMED_FINISH = WM_APP + 21;
@@ -195,14 +214,19 @@ namespace {
                 tme.dwFlags = TME_LEAVE;
                 tme.hwndTrack = hWnd;
                 TrackMouseEvent(&tme);
-                SetTimer(hWnd, 3001, 16, nullptr);
+                SetTimer(hWnd, 3001, quickdns::UiMetrics::ANIM_TICK_MS, nullptr);
             }
             break;
         }
         case WM_MOUSELEAVE: {
             anim->isTracking = false;
             anim->targetHover = 0.0f;
-            SetTimer(hWnd, 3001, 16, nullptr);
+            SetTimer(hWnd, 3001, quickdns::UiMetrics::ANIM_TICK_MS, nullptr);
+            break;
+        }
+        case WM_SETFOCUS:
+        case WM_KILLFOCUS: {
+            InvalidateRect(hWnd, nullptr, FALSE);
             break;
         }
         case WM_LBUTTONDOWN: {
@@ -221,12 +245,10 @@ namespace {
         }
         case WM_TIMER: {
             if (wParam == 3001) {
-                float diff = anim->targetHover - anim->hover;
-                if (std::abs(diff) < 0.02f) {
-                    anim->hover = anim->targetHover;
+                float next = quickdns::EaseOutStep(anim->hover, anim->targetHover);
+                anim->hover = next;
+                if (anim->hover == anim->targetHover) {
                     KillTimer(hWnd, 3001);
-                } else {
-                    anim->hover += diff * 0.28f;
                 }
                 InvalidateRect(hWnd, nullptr, FALSE);
                 return 0;
@@ -268,14 +290,29 @@ int BenchmarkDialog::get_row_step() const {
     return get_row_height() + get_row_gap();
 }
 
+RECT BenchmarkDialog::get_verdict_invalidate_rect() const {
+    RECT rcClient{};
+    if (m_hWnd && IsWindow(m_hWnd)) {
+        GetClientRect(m_hWnd, &rcClient);
+    }
+    int marginX = dp(UiMetrics::MARGIN_DIALOG);
+    return RECT{
+        marginX - dp(2),
+        dp(VERDICT_TOP_BASE) - dp(2),
+        rcClient.right - marginX + dp(2),
+        dp(VERDICT_TOP_BASE + VERDICT_HEIGHT_BASE) + dp(4)
+    };
+}
+
 std::optional<std::string> BenchmarkDialog::show(
     HWND hParent,
     HINSTANCE hInstance,
     const std::vector<DnsProfile>& profiles,
     const std::string& currentActiveId,
-    bool isDarkMode)
+    bool isDarkMode,
+    UiStyle uiStyle)
 {
-    BenchmarkDialog dlg(hParent, hInstance, profiles, currentActiveId, isDarkMode);
+    BenchmarkDialog dlg(hParent, hInstance, profiles, currentActiveId, isDarkMode, uiStyle);
     if (!dlg.create_dialog_window()) {
         return std::nullopt;
     }
@@ -328,16 +365,20 @@ BenchmarkDialog::BenchmarkDialog(
     HINSTANCE hInstance,
     const std::vector<DnsProfile>& profiles,
     const std::string& currentActiveId,
-    bool isDarkMode)
+    bool isDarkMode,
+    UiStyle uiStyle)
     : m_hParent(hParent)
     , m_hInstance(hInstance)
     , m_isDarkMode(isDarkMode)
+    , m_uiStyle(uiStyle)
     , m_currentActiveId(currentActiveId)
 {
     m_dpi = query_window_dpi(m_hParent);
-    auto pal = GetPalette(m_isDarkMode);
-    m_hbrBg = CreateSolidBrush(pal.bg);
+    auto pal = GetPalette(m_isDarkMode, m_uiStyle);
+    COLORREF inputBg = (m_uiStyle == UiStyle::LiquidGlass) ? pal.surfaceRaised : pal.bgDeep;
+    m_hbrBg = CreateSolidBrush(SampleCanvasColor(0.5f, pal, m_isDarkMode, m_uiStyle));
     m_hbrCard = CreateSolidBrush(pal.cardBg);
+    m_hbrInput = CreateSolidBrush(inputBg);
 
     for (const auto& p : profiles) {
         BenchmarkItem item;
@@ -345,12 +386,12 @@ BenchmarkDialog::BenchmarkDialog(
         item.doh_template = p.doh_template;
         if (p.is_dhcp) {
             item.current_ping = 0;
-            item.status_text = L"DHCP (Авто)";
+            item.status_text = L"Авто";
             item.quality_label = L"Провайдер";
             item.quality = DnsQuality::Fast;
         } else {
-            item.status_text = L"Ожидание...";
-            item.quality_label = L"Ожидание";
+            item.status_text = L"Ожидание";
+            item.quality_label.clear();
             item.quality = DnsQuality::Moderate;
         }
         m_items.push_back(std::move(item));
@@ -376,99 +417,50 @@ BenchmarkDialog::BenchmarkDialog(
 BenchmarkDialog::~BenchmarkDialog() {
     stop_ping_worker();
 
-    m_gpFontPing.reset();
-    m_gpFontBadge.reset();
-    m_gpFontSub.reset();
-    m_gpFontTitle.reset();
-    m_gpHeaderBold.reset();
-    m_gpHeaderSub.reset();
+    m_gpMonoMeta.reset();
+    m_gpMonoPing.reset();
+    m_gpSmallSemibold.reset();
+    m_gpSmallRegular.reset();
+    m_gpBodySemibold.reset();
+    m_gpBodyRegular.reset();
     m_gpHeaderTitle.reset();
-    m_gpMonoFamily.reset();
-    m_gpDisplayFamily.reset();
-    m_gpFontFamily.reset();
 
     if (m_hFontRegular) DeleteObject(m_hFontRegular);
-    if (m_hFontBold) DeleteObject(m_hFontBold);
-    if (m_hFontHeader) DeleteObject(m_hFontHeader);
-    if (m_hFontMonospace) DeleteObject(m_hFontMonospace);
+    if (m_hFontSemibold) DeleteObject(m_hFontSemibold);
     if (m_hFontSmall) DeleteObject(m_hFontSmall);
-    if (m_hFontSmallBold) DeleteObject(m_hFontSmallBold);
 
     if (m_hbrBg) DeleteObject(m_hbrBg);
     if (m_hbrCard) DeleteObject(m_hbrCard);
+    if (m_hbrInput) DeleteObject(m_hbrInput);
 
     UnregisterClassW(DIALOG_CLASS_NAME, m_hInstance);
     UnregisterClassW(LIST_CLASS_NAME, m_hInstance);
 }
 
 void BenchmarkDialog::setup_fonts() {
-    m_gpFontPing.reset();
-    m_gpFontBadge.reset();
-    m_gpFontSub.reset();
-    m_gpFontTitle.reset();
-    m_gpHeaderBold.reset();
-    m_gpHeaderSub.reset();
+    m_gpMonoMeta.reset();
+    m_gpMonoPing.reset();
+    m_gpSmallSemibold.reset();
+    m_gpSmallRegular.reset();
+    m_gpBodySemibold.reset();
+    m_gpBodyRegular.reset();
     m_gpHeaderTitle.reset();
-    m_gpMonoFamily.reset();
-    m_gpDisplayFamily.reset();
-    m_gpFontFamily.reset();
 
-    if (m_hFontRegular) { DeleteObject(m_hFontRegular); m_hFontRegular = nullptr; }
-    if (m_hFontBold) { DeleteObject(m_hFontBold); m_hFontBold = nullptr; }
-    if (m_hFontHeader) { DeleteObject(m_hFontHeader); m_hFontHeader = nullptr; }
-    if (m_hFontMonospace) { DeleteObject(m_hFontMonospace); m_hFontMonospace = nullptr; }
-    if (m_hFontSmall) { DeleteObject(m_hFontSmall); m_hFontSmall = nullptr; }
-    if (m_hFontSmallBold) { DeleteObject(m_hFontSmallBold); m_hFontSmallBold = nullptr; }
+    if (m_hFontRegular)  { DeleteObject(m_hFontRegular);  m_hFontRegular = nullptr; }
+    if (m_hFontSemibold) { DeleteObject(m_hFontSemibold); m_hFontSemibold = nullptr; }
+    if (m_hFontSmall)    { DeleteObject(m_hFontSmall);    m_hFontSmall = nullptr; }
 
-    m_gpFontFamily = std::make_unique<Gdiplus::FontFamily>(L"Segoe UI");
-    m_gpDisplayFamily = std::make_unique<Gdiplus::FontFamily>(L"Segoe UI Variable Display");
-    m_gpMonoFamily = std::make_unique<Gdiplus::FontFamily>(L"Consolas");
+    m_hFontRegular  = create_ui_hfont(dp(UiMetrics::FONT_BODY), FW_NORMAL);
+    m_hFontSemibold = create_ui_hfont(dp(UiMetrics::FONT_BODY), FW_SEMIBOLD);
+    m_hFontSmall    = create_ui_hfont(dp(UiMetrics::FONT_SMALL), FW_NORMAL);
 
-    const Gdiplus::FontFamily* pRegular = m_gpFontFamily->IsAvailable()
-        ? m_gpFontFamily.get()
-        : Gdiplus::FontFamily::GenericSansSerif();
-    const Gdiplus::FontFamily* pDisplay = m_gpDisplayFamily->IsAvailable()
-        ? m_gpDisplayFamily.get()
-        : pRegular;
-    const Gdiplus::FontFamily* pMono = m_gpMonoFamily->IsAvailable()
-        ? m_gpMonoFamily.get()
-        : pRegular;
-    const wchar_t* headerFace = m_gpDisplayFamily->IsAvailable()
-        ? L"Segoe UI Variable Display"
-        : L"Segoe UI";
-
-    m_hFontRegular = CreateFontW(-dp(14), 0, 0, 0, FW_NORMAL, FALSE, FALSE, FALSE,
-        DEFAULT_CHARSET, OUT_DEFAULT_PRECIS, CLIP_DEFAULT_PRECIS,
-        CLEARTYPE_QUALITY, DEFAULT_PITCH | FF_DONTCARE, L"Segoe UI");
-
-    m_hFontBold = CreateFontW(-dp(14), 0, 0, 0, FW_BOLD, FALSE, FALSE, FALSE,
-        DEFAULT_CHARSET, OUT_DEFAULT_PRECIS, CLIP_DEFAULT_PRECIS,
-        CLEARTYPE_QUALITY, DEFAULT_PITCH | FF_DONTCARE, L"Segoe UI");
-
-    m_hFontHeader = CreateFontW(-dp(18), 0, 0, 0, FW_SEMIBOLD, FALSE, FALSE, FALSE,
-        DEFAULT_CHARSET, OUT_DEFAULT_PRECIS, CLIP_DEFAULT_PRECIS,
-        CLEARTYPE_QUALITY, DEFAULT_PITCH | FF_DONTCARE, headerFace);
-
-    m_hFontMonospace = CreateFontW(-dp(13), 0, 0, 0, FW_BOLD, FALSE, FALSE, FALSE,
-        DEFAULT_CHARSET, OUT_DEFAULT_PRECIS, CLIP_DEFAULT_PRECIS,
-        CLEARTYPE_QUALITY, FIXED_PITCH | FF_MODERN, L"Consolas");
-
-    m_hFontSmall = CreateFontW(-dp(11), 0, 0, 0, FW_NORMAL, FALSE, FALSE, FALSE,
-        DEFAULT_CHARSET, OUT_DEFAULT_PRECIS, CLIP_DEFAULT_PRECIS,
-        CLEARTYPE_QUALITY, DEFAULT_PITCH | FF_DONTCARE, L"Segoe UI");
-
-    m_hFontSmallBold = CreateFontW(-dp(11), 0, 0, 0, FW_BOLD, FALSE, FALSE, FALSE,
-        DEFAULT_CHARSET, OUT_DEFAULT_PRECIS, CLIP_DEFAULT_PRECIS,
-        CLEARTYPE_QUALITY, DEFAULT_PITCH | FF_DONTCARE, L"Segoe UI");
-
-    m_gpHeaderTitle = std::make_unique<Gdiplus::Font>(pDisplay, dpf(18.0f), Gdiplus::FontStyleBold, Gdiplus::UnitPixel);
-    m_gpHeaderSub   = std::make_unique<Gdiplus::Font>(pRegular, dpf(12.0f), Gdiplus::FontStyleRegular, Gdiplus::UnitPixel);
-    m_gpHeaderBold  = std::make_unique<Gdiplus::Font>(pRegular, dpf(12.0f), Gdiplus::FontStyleBold, Gdiplus::UnitPixel);
-
-    m_gpFontTitle = std::make_unique<Gdiplus::Font>(pRegular, dpf(13.3f), Gdiplus::FontStyleBold, Gdiplus::UnitPixel);
-    m_gpFontSub   = std::make_unique<Gdiplus::Font>(pRegular, dpf(11.3f), Gdiplus::FontStyleRegular, Gdiplus::UnitPixel);
-    m_gpFontBadge = std::make_unique<Gdiplus::Font>(pRegular, dpf(10.7f), Gdiplus::FontStyleBold, Gdiplus::UnitPixel);
-    m_gpFontPing  = std::make_unique<Gdiplus::Font>(pMono,    dpf(14.0f), Gdiplus::FontStyleBold, Gdiplus::UnitPixel);
+    m_gpHeaderTitle   = create_ui_semibold_font(dpf(static_cast<float>(UiMetrics::FONT_TITLE)));
+    m_gpBodyRegular   = create_ui_font(dpf(static_cast<float>(UiMetrics::FONT_BODY)));
+    m_gpBodySemibold  = create_ui_semibold_font(dpf(static_cast<float>(UiMetrics::FONT_BODY)));
+    m_gpSmallRegular  = create_ui_font(dpf(static_cast<float>(UiMetrics::FONT_SMALL)));
+    m_gpSmallSemibold = create_ui_semibold_font(dpf(static_cast<float>(UiMetrics::FONT_SMALL)));
+    m_gpMonoPing      = create_mono_font(dpf(static_cast<float>(UiMetrics::FONT_BODY)));
+    m_gpMonoMeta      = create_mono_font(dpf(static_cast<float>(UiMetrics::FONT_SMALL)));
 }
 
 void BenchmarkDialog::apply_fonts_to_controls() {
@@ -578,11 +570,7 @@ bool BenchmarkDialog::create_dialog_window() {
 }
 
 void BenchmarkDialog::apply_theme() {
-    BOOL useDarkMode = m_isDarkMode ? TRUE : FALSE;
-    DwmSetWindowAttribute(m_hWnd, 20 /* DWMWA_USE_IMMERSIVE_DARK_MODE */, &useDarkMode, sizeof(useDarkMode));
-    DwmSetWindowAttribute(m_hWnd, 19, &useDarkMode, sizeof(useDarkMode));
-    DWORD cornerPref = 2; // DWMWCP_ROUND
-    DwmSetWindowAttribute(m_hWnd, 33 /* DWMWA_WINDOW_CORNER_PREFERENCE */, &cornerPref, sizeof(cornerPref));
+    ApplyWindowStyleBackdrop(m_hWnd, m_isDarkMode, m_uiStyle);
 }
 
 LRESULT CALLBACK BenchmarkDialog::domain_edit_subclass(
@@ -644,151 +632,100 @@ LRESULT CALLBACK BenchmarkDialog::domain_edit_subclass(
 }
 
 void BenchmarkDialog::create_controls() {
-    RECT rcClient = {};
-    GetClientRect(m_hWnd, &rcClient);
-    int clientWidth = rcClient.right - rcClient.left;
-    int clientHeight = rcClient.bottom - rcClient.top;
-
-    int marginX = dp(20);
-    int contentWidth = std::max(dp(300), clientWidth - (marginX * 2));
-
-    int row1Y = dp(64);
-    int editDomX = marginX + dp(46);
-    int editDomW = dp(190);
-    m_domainBoxRect = { editDomX, row1Y - dp(1), editDomX + editDomW, row1Y - dp(1) + dp(28) };
-
     m_hEditDomain = CreateWindowExW(0, WC_EDITW, L"google.com",
         WS_CHILD | WS_VISIBLE | WS_TABSTOP | ES_AUTOHSCROLL,
-        editDomX + dp(8), row1Y + dp(3), editDomW - dp(16), dp(20),
+        0, 0, dp(160), dp(UiMetrics::BODY_LINE_H),
         m_hWnd, reinterpret_cast<HMENU>(static_cast<INT_PTR>(IDC_EDIT_BENCHMARK_DOMAIN)), m_hInstance, nullptr);
     SendMessageW(m_hEditDomain, WM_SETFONT, reinterpret_cast<WPARAM>(m_hFontRegular), TRUE);
-    SendMessageW(m_hEditDomain, EM_SETCUEBANNER, TRUE, reinterpret_cast<LPARAM>(L"Введите домен..."));
+    SendMessageW(m_hEditDomain, EM_SETCUEBANNER, TRUE, reinterpret_cast<LPARAM>(L"Например, chatgpt.com"));
     SetWindowSubclass(m_hEditDomain, domain_edit_subclass, 210, reinterpret_cast<DWORD_PTR>(this));
 
-    int btnAiX = editDomX + editDomW + dp(6);
-    int btnAiW = dp(150);
-    m_hBtnAiPresets = CreateWindowExW(0, WC_BUTTONW, L"Нейросети и сайты \u25BE",
+    m_hBtnAiPresets = CreateWindowExW(0, WC_BUTTONW, L"Выбрать сайт",
         WS_CHILD | WS_VISIBLE | WS_TABSTOP | BS_OWNERDRAW,
-        btnAiX, row1Y - dp(1), btnAiW, dp(28),
+        0, 0, dp(156), dp(UiMetrics::ROW_COMPACT),
         m_hWnd, reinterpret_cast<HMENU>(static_cast<INT_PTR>(IDC_BTN_BENCHMARK_AI_PRESETS)), m_hInstance, nullptr);
     attach_button_effects(m_hBtnAiPresets, 211);
 
-    int chipFilterSmartW = dp(125);
-    int chipFilterAllW = dp(85);
-    int chipFilterSmartX = marginX + contentWidth - chipFilterSmartW;
-    int chipFilterAllX = chipFilterSmartX - chipFilterAllW - dp(6);
-
     m_hBtnFilterAll = CreateWindowExW(0, WC_BUTTONW, L"Все DNS",
         WS_CHILD | WS_VISIBLE | WS_TABSTOP | BS_OWNERDRAW,
-        chipFilterAllX, row1Y - dp(1), chipFilterAllW, dp(28),
+        0, 0, dp(84), dp(UiMetrics::ROW_COMPACT),
         m_hWnd, reinterpret_cast<HMENU>(static_cast<INT_PTR>(IDC_BTN_FILTER_ALL)), m_hInstance, nullptr);
     attach_button_effects(m_hBtnFilterAll, 212);
 
     m_hBtnFilterSmart = CreateWindowExW(0, WC_BUTTONW, L"Только SmartDNS",
         WS_CHILD | WS_VISIBLE | WS_TABSTOP | BS_OWNERDRAW,
-        chipFilterSmartX, row1Y - dp(1), chipFilterSmartW, dp(28),
+        0, 0, dp(136), dp(UiMetrics::ROW_COMPACT),
         m_hWnd, reinterpret_cast<HMENU>(static_cast<INT_PTR>(IDC_BTN_FILTER_SMART)), m_hInstance, nullptr);
     attach_button_effects(m_hBtnFilterSmart, 213);
 
-    int row2Y = dp(108);
-    int chipDur10W   = dp(55);
-    int chipDur30W   = dp(55);
-    int chipDur60W   = dp(55);
-    int chipDurContW = dp(95);
-    int durGap       = dp(4);
-
-    int dur10X   = marginX + dp(46);
-    int dur30X   = dur10X + chipDur10W + durGap;
-    int dur60X   = dur30X + chipDur30W + durGap;
-    int durContX = dur60X + chipDur60W + durGap;
-
-    m_hBtnDur10 = CreateWindowExW(0, WC_BUTTONW, L"10 сек",
+    m_hBtnDur10 = CreateWindowExW(0, WC_BUTTONW, L"10 с",
         WS_CHILD | WS_VISIBLE | WS_TABSTOP | BS_OWNERDRAW,
-        dur10X, row2Y, chipDur10W, dp(28),
+        0, 0, dp(56), dp(UiMetrics::ROW_COMPACT),
         m_hWnd, reinterpret_cast<HMENU>(static_cast<INT_PTR>(IDC_BTN_DUR_10)), m_hInstance, nullptr);
     attach_button_effects(m_hBtnDur10, 214);
 
-    m_hBtnDur30 = CreateWindowExW(0, WC_BUTTONW, L"30 сек",
+    m_hBtnDur30 = CreateWindowExW(0, WC_BUTTONW, L"30 с",
         WS_CHILD | WS_VISIBLE | WS_TABSTOP | BS_OWNERDRAW,
-        dur30X, row2Y, chipDur30W, dp(28),
+        0, 0, dp(56), dp(UiMetrics::ROW_COMPACT),
         m_hWnd, reinterpret_cast<HMENU>(static_cast<INT_PTR>(IDC_BTN_DUR_30)), m_hInstance, nullptr);
     attach_button_effects(m_hBtnDur30, 215);
 
-    m_hBtnDur60 = CreateWindowExW(0, WC_BUTTONW, L"60 сек",
+    m_hBtnDur60 = CreateWindowExW(0, WC_BUTTONW, L"60 с",
         WS_CHILD | WS_VISIBLE | WS_TABSTOP | BS_OWNERDRAW,
-        dur60X, row2Y, chipDur60W, dp(28),
+        0, 0, dp(56), dp(UiMetrics::ROW_COMPACT),
         m_hWnd, reinterpret_cast<HMENU>(static_cast<INT_PTR>(IDC_BTN_DUR_60)), m_hInstance, nullptr);
     attach_button_effects(m_hBtnDur60, 216);
 
     m_hBtnDurCont = CreateWindowExW(0, WC_BUTTONW, L"Непрерывно",
         WS_CHILD | WS_VISIBLE | WS_TABSTOP | BS_OWNERDRAW,
-        durContX, row2Y, chipDurContW, dp(28),
+        0, 0, dp(104), dp(UiMetrics::ROW_COMPACT),
         m_hWnd, reinterpret_cast<HMENU>(static_cast<INT_PTR>(IDC_BTN_DUR_CONT)), m_hInstance, nullptr);
     attach_button_effects(m_hBtnDurCont, 217);
 
-    int btnStartW = dp(145);
-    int btnResetW = dp(105);
-    int btnResetX = marginX + contentWidth - btnResetW;
-    int btnStartX = btnResetX - btnStartW - dp(6);
-
-    m_hBtnStartStop = CreateWindowExW(0, WC_BUTTONW, L"Старт (30 сек)",
+    m_hBtnStartStop = CreateWindowExW(0, WC_BUTTONW, L"Старт (30 с)",
         WS_CHILD | WS_VISIBLE | WS_TABSTOP | BS_OWNERDRAW,
-        btnStartX, row2Y - dp(1), btnStartW, dp(30),
+        0, 0, dp(132), dp(UiMetrics::ROW_COMPACT),
         m_hWnd, reinterpret_cast<HMENU>(static_cast<INT_PTR>(IDC_BTN_BENCHMARK_START_STOP)), m_hInstance, nullptr);
     attach_button_effects(m_hBtnStartStop, 218);
 
+    m_hBtnPauseResume = CreateWindowExW(0, WC_BUTTONW, L"Пауза",
+        WS_CHILD | WS_VISIBLE | WS_TABSTOP | BS_OWNERDRAW,
+        0, 0, dp(104), dp(UiMetrics::ROW_COMPACT),
+        m_hWnd, reinterpret_cast<HMENU>(static_cast<INT_PTR>(IDC_BTN_BENCHMARK_PAUSE)), m_hInstance, nullptr);
+    attach_button_effects(m_hBtnPauseResume, 103);
+
     m_hBtnReset = CreateWindowExW(0, WC_BUTTONW, L"Сбросить",
         WS_CHILD | WS_VISIBLE | WS_TABSTOP | BS_OWNERDRAW,
-        btnResetX, row2Y - dp(1), btnResetW, dp(30),
+        0, 0, dp(92), dp(UiMetrics::ROW_COMPACT),
         m_hWnd, reinterpret_cast<HMENU>(static_cast<INT_PTR>(IDC_BTN_BENCHMARK_RESET)), m_hInstance, nullptr);
     attach_button_effects(m_hBtnReset, 219);
-
-    int listTop = dp(222);
-    int bottomButtonsH = dp(38);
-    int listBottomMargin = dp(16);
-    int gapBelowList = dp(14);
-    int listHeight = std::max(dp(100), clientHeight - listTop - bottomButtonsH - listBottomMargin - gapBelowList);
 
     m_hListWnd = CreateWindowExW(
         0,
         LIST_CLASS_NAME,
         L"",
         WS_CHILD | WS_VISIBLE | WS_TABSTOP,
-        marginX, listTop, contentWidth, listHeight,
+        0, 0, dp(400), dp(200),
         m_hWnd, reinterpret_cast<HMENU>(static_cast<INT_PTR>(IDC_LIST_BENCHMARK)), m_hInstance, this
     );
 
-    int curY = listTop + listHeight + gapBelowList;
-
-    int btnApplyW      = dp(210);
-    int btnApplySmartW = dp(230);
-    int btnPauseW      = dp(120);
-    int btnCloseW      = dp(110);
-
-    m_hBtnApply = CreateWindowExW(0, WC_BUTTONW, L"Применить выбранный DNS",
+    m_hBtnClose = CreateWindowExW(0, WC_BUTTONW, L"Закрыть",
         WS_CHILD | WS_VISIBLE | WS_TABSTOP | BS_OWNERDRAW,
-        marginX, curY, btnApplyW, bottomButtonsH,
-        m_hWnd, reinterpret_cast<HMENU>(static_cast<INT_PTR>(IDC_BTN_BENCHMARK_APPLY)), m_hInstance, nullptr);
+        0, 0, dp(100), dp(FOOTER_BTN_H_BASE),
+        m_hWnd, reinterpret_cast<HMENU>(static_cast<INT_PTR>(IDC_BTN_BENCHMARK_CLOSE)), m_hInstance, nullptr);
+    attach_button_effects(m_hBtnClose, 104);
 
     m_hBtnApplySmart = CreateWindowExW(0, WC_BUTTONW, L"Применить лучший SmartDNS",
         WS_CHILD | WS_VISIBLE | WS_TABSTOP | BS_OWNERDRAW,
-        marginX + btnApplyW + dp(8), curY, btnApplySmartW, bottomButtonsH,
+        0, 0, dp(220), dp(FOOTER_BTN_H_BASE),
         m_hWnd, reinterpret_cast<HMENU>(static_cast<INT_PTR>(IDC_BTN_BENCHMARK_APPLY_SMART)), m_hInstance, nullptr);
-
-    m_hBtnPauseResume = CreateWindowExW(0, WC_BUTTONW, L"Пауза",
-        WS_CHILD | WS_VISIBLE | WS_TABSTOP | BS_OWNERDRAW,
-        marginX + btnApplyW + btnApplySmartW + dp(16), curY, btnPauseW, bottomButtonsH,
-        m_hWnd, reinterpret_cast<HMENU>(static_cast<INT_PTR>(IDC_BTN_BENCHMARK_PAUSE)), m_hInstance, nullptr);
-
-    m_hBtnClose = CreateWindowExW(0, WC_BUTTONW, L"Закрыть",
-        WS_CHILD | WS_VISIBLE | WS_TABSTOP | BS_OWNERDRAW,
-        marginX + contentWidth - btnCloseW, curY, btnCloseW, bottomButtonsH,
-        m_hWnd, reinterpret_cast<HMENU>(static_cast<INT_PTR>(IDC_BTN_BENCHMARK_CLOSE)), m_hInstance, nullptr);
-
-    attach_button_effects(m_hBtnApply, 101);
     attach_button_effects(m_hBtnApplySmart, 102);
-    attach_button_effects(m_hBtnPauseResume, 103);
-    attach_button_effects(m_hBtnClose, 104);
+
+    m_hBtnApply = CreateWindowExW(0, WC_BUTTONW, L"Применить выбранный",
+        WS_CHILD | WS_VISIBLE | WS_TABSTOP | BS_OWNERDRAW,
+        0, 0, dp(188), dp(FOOTER_BTN_H_BASE),
+        m_hWnd, reinterpret_cast<HMENU>(static_cast<INT_PTR>(IDC_BTN_BENCHMARK_APPLY)), m_hInstance, nullptr);
+    attach_button_effects(m_hBtnApply, 101);
 
     reposition_controls();
     start_timed_test();
@@ -801,88 +738,101 @@ void BenchmarkDialog::reposition_controls() {
     int clientWidth = rcClient.right - rcClient.left;
     int clientHeight = rcClient.bottom - rcClient.top;
 
-    int marginX = dp(20);
+    int marginX = dp(UiMetrics::MARGIN_DIALOG);
     int contentWidth = clientWidth - (marginX * 2);
     if (contentWidth < dp(240) || clientHeight < dp(200)) return;
 
-    int row1Y = dp(64);
-    int chipFilterSmartW = dp(125);
-    int chipFilterAllW   = dp(85);
-    int chipFilterSmartX = marginX + contentWidth - chipFilterSmartW;
-    int chipFilterAllX   = chipFilterSmartX - chipFilterAllW - dp(6);
+    int toolbarPad = dp(TOOLBAR_PAD_BASE);
+    int ctrlH = dp(UiMetrics::ROW_COMPACT);
+    int gap4 = dp(UiMetrics::SPACE_4);
+    int gap8 = dp(UiMetrics::SPACE_8);
+    int gap12 = dp(UiMetrics::SPACE_12);
 
-    int editDomX = marginX + dp(46);
-    int btnAiW   = dp(150);
-    int availableEditW = (chipFilterAllX - dp(12)) - (editDomX + btnAiW + dp(6));
-    int editDomW = std::clamp(availableEditW, dp(110), dp(260));
-    m_domainBoxRect = { editDomX, row1Y - dp(1), editDomX + editDomW, row1Y - dp(1) + dp(28) };
+    // Row 1 inside unified toolbar panel: Domain input + Presets | Filter segmented pair
+    int row1Y = dp(TOOLBAR_ROW1_Y_BASE);
+    int chipFilterSmartW = dp(136);
+    int chipFilterAllW   = dp(84);
+    int chipFilterSmartX = marginX + contentWidth - toolbarPad - chipFilterSmartW;
+    int chipFilterAllX   = chipFilterSmartX - gap4 - chipFilterAllW;
+
+    int editDomX = marginX + dp(TOOLBAR_LABEL_COL_BASE);
+    int btnAiW   = dp(156);
+    int availableEditW = (chipFilterAllX - gap12) - (editDomX + gap8 + btnAiW);
+    int editDomW = std::clamp(availableEditW, dp(120), dp(280));
+    m_domainBoxRect = { editDomX, row1Y, editDomX + editDomW, row1Y + ctrlH };
 
     if (m_hEditDomain) {
+        int editH = dp(UiMetrics::BODY_LINE_H);
+        int editY = row1Y + (ctrlH - editH) / 2;
         SetWindowPos(m_hEditDomain, nullptr,
-            editDomX + dp(8), row1Y + dp(3), std::max(dp(60), editDomW - dp(16)), dp(20), SWP_NOZORDER);
+            editDomX + gap12, editY, std::max(dp(60), editDomW - (gap12 * 2)), editH, SWP_NOZORDER);
     }
-    int btnAiX = editDomX + editDomW + dp(6);
+    int btnAiX = editDomX + editDomW + gap8;
     if (m_hBtnAiPresets) {
-        SetWindowPos(m_hBtnAiPresets, nullptr, btnAiX, row1Y - dp(1), btnAiW, dp(28), SWP_NOZORDER);
+        SetWindowPos(m_hBtnAiPresets, nullptr, btnAiX, row1Y, btnAiW, ctrlH, SWP_NOZORDER);
     }
     if (m_hBtnFilterAll) {
-        SetWindowPos(m_hBtnFilterAll, nullptr, chipFilterAllX, row1Y - dp(1), chipFilterAllW, dp(28), SWP_NOZORDER);
+        SetWindowPos(m_hBtnFilterAll, nullptr, chipFilterAllX, row1Y, chipFilterAllW, ctrlH, SWP_NOZORDER);
     }
     if (m_hBtnFilterSmart) {
-        SetWindowPos(m_hBtnFilterSmart, nullptr, chipFilterSmartX, row1Y - dp(1), chipFilterSmartW, dp(28), SWP_NOZORDER);
+        SetWindowPos(m_hBtnFilterSmart, nullptr, chipFilterSmartX, row1Y, chipFilterSmartW, ctrlH, SWP_NOZORDER);
     }
 
-    int row2Y        = dp(108);
-    int chipDur10W   = dp(55);
-    int chipDur30W   = dp(55);
-    int chipDur60W   = dp(55);
-    int chipDurContW = dp(95);
-    int durGap       = dp(4);
+    // Row 2 inside unified toolbar panel: Duration segmented group | Transport controls
+    int row2Y        = dp(TOOLBAR_ROW2_Y_BASE);
+    int chipDur10W   = dp(56);
+    int chipDur30W   = dp(56);
+    int chipDur60W   = dp(56);
+    int chipDurContW = dp(104);
 
-    int dur10X   = marginX + dp(46);
-    int dur30X   = dur10X + chipDur10W + durGap;
-    int dur60X   = dur30X + chipDur30W + durGap;
-    int durContX = dur60X + chipDur60W + durGap;
+    int dur10X   = marginX + dp(TOOLBAR_LABEL_COL_BASE);
+    int dur30X   = dur10X + chipDur10W + gap4;
+    int dur60X   = dur30X + chipDur30W + gap4;
+    int durContX = dur60X + chipDur60W + gap4;
 
-    if (m_hBtnDur10)   SetWindowPos(m_hBtnDur10, nullptr, dur10X, row2Y, chipDur10W, dp(28), SWP_NOZORDER);
-    if (m_hBtnDur30)   SetWindowPos(m_hBtnDur30, nullptr, dur30X, row2Y, chipDur30W, dp(28), SWP_NOZORDER);
-    if (m_hBtnDur60)   SetWindowPos(m_hBtnDur60, nullptr, dur60X, row2Y, chipDur60W, dp(28), SWP_NOZORDER);
-    if (m_hBtnDurCont) SetWindowPos(m_hBtnDurCont, nullptr, durContX, row2Y, chipDurContW, dp(28), SWP_NOZORDER);
+    if (m_hBtnDur10)   SetWindowPos(m_hBtnDur10, nullptr, dur10X, row2Y, chipDur10W, ctrlH, SWP_NOZORDER);
+    if (m_hBtnDur30)   SetWindowPos(m_hBtnDur30, nullptr, dur30X, row2Y, chipDur30W, ctrlH, SWP_NOZORDER);
+    if (m_hBtnDur60)   SetWindowPos(m_hBtnDur60, nullptr, dur60X, row2Y, chipDur60W, ctrlH, SWP_NOZORDER);
+    if (m_hBtnDurCont) SetWindowPos(m_hBtnDurCont, nullptr, durContX, row2Y, chipDurContW, ctrlH, SWP_NOZORDER);
 
-    int btnResetW = dp(105);
-    int btnStartW = dp(145);
-    int btnResetX = marginX + contentWidth - btnResetW;
-    int btnStartX = btnResetX - btnStartW - dp(6);
+    int btnResetW = dp(92);
+    int btnPauseW = dp(104);
+    int btnStartW = dp(132);
+    int btnResetX = marginX + contentWidth - toolbarPad - btnResetW;
+    int btnPauseX = btnResetX - gap8 - btnPauseW;
+    int btnStartX = btnPauseX - gap8 - btnStartW;
 
-    if (m_hBtnStartStop) SetWindowPos(m_hBtnStartStop, nullptr, btnStartX, row2Y - dp(1), btnStartW, dp(30), SWP_NOZORDER);
-    if (m_hBtnReset)     SetWindowPos(m_hBtnReset, nullptr, btnResetX, row2Y - dp(1), btnResetW, dp(30), SWP_NOZORDER);
+    if (m_hBtnStartStop)   SetWindowPos(m_hBtnStartStop, nullptr, btnStartX, row2Y, btnStartW, ctrlH, SWP_NOZORDER);
+    if (m_hBtnPauseResume) SetWindowPos(m_hBtnPauseResume, nullptr, btnPauseX, row2Y, btnPauseW, ctrlH, SWP_NOZORDER);
+    if (m_hBtnReset)       SetWindowPos(m_hBtnReset, nullptr, btnResetX, row2Y, btnResetW, ctrlH, SWP_NOZORDER);
 
-    int listTop          = dp(222);
-    int bottomButtonsH   = dp(38);
-    int listBottomMargin = dp(16);
-    int gapBelowList     = dp(14);
-    int listHeight       = std::max(dp(80), clientHeight - listTop - bottomButtonsH - listBottomMargin - gapBelowList);
+    // Server telemetry list
+    int listTop            = dp(LIST_TOP_BASE);
+    int bottomButtonsH     = dp(FOOTER_BTN_H_BASE);
+    int footerBottomMargin = dp(FOOTER_MARGIN_BOTTOM_BASE);
+    int gapBelowList       = dp(FOOTER_GAP_BASE);
+    int listHeight         = std::max(dp(80), clientHeight - listTop - bottomButtonsH - footerBottomMargin - gapBelowList);
 
     if (m_hListWnd) {
         SetWindowPos(m_hListWnd, nullptr, marginX, listTop, contentWidth, listHeight, SWP_NOZORDER);
     }
 
+    // Dialog footer: Close (left), Apply Best SmartDNS (secondary) + Apply Selected (primary) on right
     int curY = listTop + listHeight + gapBelowList;
 
-    int btnCloseW = dp(95);
-    int btnPauseW = dp(105);
-    int gap       = dp(6);
-    int remainingActionW = std::max(dp(160), contentWidth - btnCloseW - btnPauseW - (3 * gap));
-    int btnApplyW = remainingActionW / 2;
-    int btnApplySmartW = remainingActionW - btnApplyW;
+    int btnCloseW      = dp(100);
+    int btnApplyW      = dp(188);
+    int btnApplySmartW = dp(220);
 
-    if (m_hBtnApply)       SetWindowPos(m_hBtnApply, nullptr, marginX, curY, btnApplyW, bottomButtonsH, SWP_NOZORDER);
-    if (m_hBtnApplySmart)  SetWindowPos(m_hBtnApplySmart, nullptr, marginX + btnApplyW + gap, curY, btnApplySmartW, bottomButtonsH, SWP_NOZORDER);
-    if (m_hBtnPauseResume) SetWindowPos(m_hBtnPauseResume, nullptr, marginX + btnApplyW + gap + btnApplySmartW + gap, curY, btnPauseW, bottomButtonsH, SWP_NOZORDER);
-    if (m_hBtnClose)       SetWindowPos(m_hBtnClose, nullptr, marginX + contentWidth - btnCloseW, curY, btnCloseW, bottomButtonsH, SWP_NOZORDER);
+    int btnApplyX      = marginX + contentWidth - btnApplyW;
+    int btnApplySmartX = btnApplyX - gap8 - btnApplySmartW;
+
+    if (m_hBtnClose)      SetWindowPos(m_hBtnClose, nullptr, marginX, curY, btnCloseW, bottomButtonsH, SWP_NOZORDER);
+    if (m_hBtnApplySmart) SetWindowPos(m_hBtnApplySmart, nullptr, btnApplySmartX, curY, btnApplySmartW, bottomButtonsH, SWP_NOZORDER);
+    if (m_hBtnApply)      SetWindowPos(m_hBtnApply, nullptr, btnApplyX, curY, btnApplyW, bottomButtonsH, SWP_NOZORDER);
 
     InvalidateRect(m_hWnd, nullptr, FALSE);
-    if (m_hListWnd) InvalidateRect(m_hListWnd, nullptr, TRUE);
+    if (m_hListWnd) InvalidateRect(m_hListWnd, nullptr, FALSE);
 }
 
 void BenchmarkDialog::reset_all_stats() {
@@ -942,7 +892,7 @@ void BenchmarkDialog::set_duration_mode(BenchmarkDurationMode mode) {
         if (m_durationMode == BenchmarkDurationMode::Continuous) {
             SetWindowTextW(m_hBtnStartStop, L"Тест стабильности");
         } else {
-            std::wstring label = L"Старт (" + std::to_wstring(newTarget) + L" сек)";
+            std::wstring label = L"Старт (" + std::to_wstring(newTarget) + L" с)";
             SetWindowTextW(m_hBtnStartStop, label.c_str());
         }
     } else if (m_isTimedRunning.load(std::memory_order_acquire)) {
@@ -1069,7 +1019,7 @@ void BenchmarkDialog::stop_timed_test(bool finishedNaturally) {
         if (m_durationMode == BenchmarkDurationMode::Continuous) {
             SetWindowTextW(m_hBtnStartStop, L"Тест стабильности");
         } else {
-            std::wstring btnLabel = L"Старт (" + std::to_wstring(targetSec > 0 ? targetSec : 30) + L" сек)";
+            std::wstring btnLabel = L"Старт (" + std::to_wstring(targetSec > 0 ? targetSec : 30) + L" с)";
             SetWindowTextW(m_hBtnStartStop, btnLabel.c_str());
         }
     }
@@ -1106,9 +1056,7 @@ void BenchmarkDialog::update_timed_elapsed() {
             }
         }
     } else if (elapsed != prevElapsed && m_hWnd && IsWindow(m_hWnd)) {
-        RECT rcClient = {};
-        GetClientRect(m_hWnd, &rcClient);
-        RECT rcVerdict = { dp(20), dp(148), rcClient.right - dp(20), dp(216) };
+        RECT rcVerdict = get_verdict_invalidate_rect();
         InvalidateRect(m_hWnd, &rcVerdict, FALSE);
     }
 }
@@ -1165,46 +1113,48 @@ void BenchmarkDialog::update_verdict() {
     m_mostStableSmartIndex = bestSmartStableIdx;
 
     if (bestFastIdx >= 0) {
+        const auto& winner = m_items[static_cast<size_t>(bestFastIdx)];
         m_items[static_cast<size_t>(bestFastIdx)].is_fastest = true;
         std::wstringstream ss;
-        ss << utf8_to_wide(m_items[static_cast<size_t>(bestFastIdx)].profile.name) << L" (ср. "
-           << m_items[static_cast<size_t>(bestFastIdx)].avg_ping << L" ms, мин. "
-           << m_items[static_cast<size_t>(bestFastIdx)].min_ping << L" ms)";
+        ss << utf8_to_wide(winner.profile.name) << L" \u00B7 ср. "
+           << winner.avg_ping << L" мс \u00B7 мин. "
+           << winner.min_ping << L" мс";
         m_verdictFastest = ss.str();
     } else {
         m_verdictFastest = L"Нет стабильных ответов";
     }
 
     if (bestStableIdx >= 0) {
+        const auto& winner = m_items[static_cast<size_t>(bestStableIdx)];
         m_items[static_cast<size_t>(bestStableIdx)].is_most_stable = true;
         std::wstringstream ss;
-        ss << std::fixed << std::setprecision(1);
-        ss << utf8_to_wide(m_items[static_cast<size_t>(bestStableIdx)].profile.name) << L" (джиттер \u00B1"
-           << m_items[static_cast<size_t>(bestStableIdx)].jitter << L" ms, "
-           << static_cast<int>(m_items[static_cast<size_t>(bestStableIdx)].reliability) << L"% стабильность)";
+        ss << utf8_to_wide(winner.profile.name) << L" \u00B7 \u00B1"
+           << static_cast<int>(std::lround(winner.jitter)) << L" мс \u00B7 "
+           << static_cast<int>(std::lround(winner.reliability)) << L"%";
         m_verdictStable = ss.str();
     } else {
         m_verdictStable = L"Недостаточно данных";
     }
 
     if (bestSmartFastIdx >= 0) {
+        const auto& winner = m_items[static_cast<size_t>(bestSmartFastIdx)];
         m_items[static_cast<size_t>(bestSmartFastIdx)].is_fastest_smart = true;
         std::wstringstream ss;
-        ss << utf8_to_wide(m_items[static_cast<size_t>(bestSmartFastIdx)].profile.name) << L" (ср. "
-           << m_items[static_cast<size_t>(bestSmartFastIdx)].avg_ping << L" ms, мин. "
-           << m_items[static_cast<size_t>(bestSmartFastIdx)].min_ping << L" ms)";
+        ss << utf8_to_wide(winner.profile.name) << L" \u00B7 ср. "
+           << winner.avg_ping << L" мс \u00B7 мин. "
+           << winner.min_ping << L" мс";
         m_verdictSmartFastest = ss.str();
     } else {
         m_verdictSmartFastest = L"SmartDNS не ответил";
     }
 
     if (bestSmartStableIdx >= 0) {
+        const auto& winner = m_items[static_cast<size_t>(bestSmartStableIdx)];
         m_items[static_cast<size_t>(bestSmartStableIdx)].is_most_stable_smart = true;
         std::wstringstream ss;
-        ss << std::fixed << std::setprecision(1);
-        ss << utf8_to_wide(m_items[static_cast<size_t>(bestSmartStableIdx)].profile.name) << L" (джиттер \u00B1"
-           << m_items[static_cast<size_t>(bestSmartStableIdx)].jitter << L" ms, "
-           << static_cast<int>(m_items[static_cast<size_t>(bestSmartStableIdx)].reliability) << L"%)";
+        ss << utf8_to_wide(winner.profile.name) << L" \u00B7 \u00B1"
+           << static_cast<int>(std::lround(winner.jitter)) << L" мс \u00B7 "
+           << static_cast<int>(std::lround(winner.reliability)) << L"%";
         m_verdictSmartStable = ss.str();
     } else {
         m_verdictSmartStable = L"SmartDNS не ответил";
@@ -1300,7 +1250,7 @@ void BenchmarkDialog::start_ping_worker() {
 
                         if (ping == -2) {
                             it.current_ping = 0;
-                            it.status_text = L"DHCP (Авто)";
+                            it.status_text = L"Авто";
                             it.quality_label = L"Провайдер";
                             it.quality = DnsQuality::Fast;
                         } else {
@@ -1315,19 +1265,19 @@ void BenchmarkDialog::start_ping_worker() {
                             it.recalculate_stats();
 
                             if (ping > 0 && ping < 60) {
-                                it.status_text = std::to_wstring(ping) + L" ms";
+                                it.status_text = std::to_wstring(ping) + L" мс";
                                 it.quality = DnsQuality::Fast;
                                 it.quality_label = L"Отличный";
                             } else if (ping >= 60 && ping <= 150) {
-                                it.status_text = std::to_wstring(ping) + L" ms";
+                                it.status_text = std::to_wstring(ping) + L" мс";
                                 it.quality = DnsQuality::Moderate;
                                 it.quality_label = L"Хороший";
                             } else if (ping > 150) {
-                                it.status_text = std::to_wstring(ping) + L" ms";
+                                it.status_text = std::to_wstring(ping) + L" мс";
                                 it.quality = DnsQuality::SlowOrDown;
                                 it.quality_label = L"Медленный";
                             } else {
-                                it.status_text = L"Таймаут";
+                                it.status_text = L"Тайм-аут";
                                 it.quality = DnsQuality::SlowOrDown;
                                 it.quality_label = L"Недоступен";
                             }
@@ -1370,7 +1320,7 @@ void BenchmarkDialog::toggle_pause() {
     m_isPaused.store(nowPaused, std::memory_order_release);
 
     if (m_hBtnPauseResume && IsWindow(m_hBtnPauseResume)) {
-        SetWindowTextW(m_hBtnPauseResume, nowPaused ? L"Возобновить" : L"Пауза");
+        SetWindowTextW(m_hBtnPauseResume, nowPaused ? L"Продолжить" : L"Пауза");
     }
     if (m_hWnd && IsWindow(m_hWnd)) {
         InvalidateRect(m_hWnd, nullptr, FALSE);
@@ -1422,12 +1372,12 @@ void BenchmarkDialog::draw_custom_button(DRAWITEMSTRUCT* pDis) {
     int h = rc.bottom - rc.top;
     if (w <= 0 || h <= 0) return;
 
-    auto pal = GetPalette(m_isDarkMode);
+    auto pal = GetPalette(m_isDarkMode, m_uiStyle);
     int ctlId = pDis->CtlID;
 
-    bool isPrimary = (ctlId == IDC_BTN_BENCHMARK_APPLY || ctlId == IDC_BTN_BENCHMARK_START_STOP);
-    bool isSmartGreen = (ctlId == IDC_BTN_BENCHMARK_APPLY_SMART);
+    bool isPrimary = (ctlId == IDC_BTN_BENCHMARK_APPLY);
     bool isDisabled = (pDis->itemState & ODS_DISABLED) != 0;
+    bool isFocused = (pDis->itemState & ODS_FOCUS) != 0;
 
     bool isFilterActive = (ctlId == IDC_BTN_FILTER_ALL && !m_filterOnlySmartDns) ||
                           (ctlId == IDC_BTN_FILTER_SMART && m_filterOnlySmartDns);
@@ -1436,63 +1386,66 @@ void BenchmarkDialog::draw_custom_button(DRAWITEMSTRUCT* pDis) {
                        (ctlId == IDC_BTN_DUR_60 && m_durationMode == BenchmarkDurationMode::Timed60s) ||
                        (ctlId == IDC_BTN_DUR_CONT && m_durationMode == BenchmarkDurationMode::Continuous);
     bool isChipActive = isFilterActive || isDurActive;
+    bool isTimedStartActive = (ctlId == IDC_BTN_BENCHMARK_START_STOP && m_isTimedRunning.load(std::memory_order_acquire));
+    bool isPresets = (ctlId == IDC_BTN_BENCHMARK_AI_PRESETS);
+
     bool isInsideBar = (ctlId == IDC_BTN_BENCHMARK_AI_PRESETS ||
                         ctlId == IDC_BTN_FILTER_ALL || ctlId == IDC_BTN_FILTER_SMART ||
                         ctlId == IDC_BTN_DUR_10 || ctlId == IDC_BTN_DUR_30 ||
                         ctlId == IDC_BTN_DUR_60 || ctlId == IDC_BTN_DUR_CONT ||
-                        ctlId == IDC_BTN_BENCHMARK_START_STOP || ctlId == IDC_BTN_BENCHMARK_RESET);
+                        ctlId == IDC_BTN_BENCHMARK_START_STOP || ctlId == IDC_BTN_BENCHMARK_PAUSE ||
+                        ctlId == IDC_BTN_BENCHMARK_RESET);
 
     auto* anim = reinterpret_cast<ButtonAnimationState*>(GetPropW(pDis->hwndItem, L"QuickDnsAnim"));
     float hoverVal = anim ? anim->hover : 0.0f;
     bool isPressed = (pDis->itemState & ODS_SELECTED) || (anim && anim->isPressed);
 
-    COLORREF baseBg, hoverBg, pressBg, baseBorder, hoverBorder, textColor;
+    COLORREF parentSurface = isInsideBar ? pal.cardBg : pal.bg;
+    ColorPalette ctrlPal = pal;
+    COLORREF textColor = pal.btnUtilText;
+    bool drawAccentBorder = false;
 
     if (isDisabled) {
-        if (isPrimary || isSmartGreen) {
-            baseBg = m_isDarkMode ? RGB(30, 42, 60) : RGB(210, 222, 238);
-            baseBorder = m_isDarkMode ? RGB(45, 58, 80) : RGB(180, 198, 222);
-            textColor = m_isDarkMode ? RGB(110, 128, 155) : RGB(130, 150, 180);
-        } else {
-            baseBg = m_isDarkMode ? RGB(24, 27, 36) : RGB(241, 245, 249);
-            baseBorder = m_isDarkMode ? RGB(38, 43, 56) : RGB(226, 232, 240);
-            textColor = m_isDarkMode ? RGB(85, 95, 115) : RGB(148, 163, 184);
+        if (m_uiStyle != UiStyle::LiquidGlass) {
+            ctrlPal.cardBg = pal.cardBg;
+            ctrlPal.surfaceRaised = pal.cardBg;
         }
-        hoverBg = baseBg;
-        pressBg = baseBg;
-        hoverBorder = baseBorder;
+        textColor = pal.textDisabled;
     } else if (isPrimary) {
-        baseBg = pal.btnPrimaryBg;
-        hoverBg = pal.btnPrimaryHover;
-        pressBg = pal.btnPrimaryPress;
-        baseBorder = pal.btnPrimaryBorder;
-        hoverBorder = pal.btnPrimaryHover;
         textColor = pal.btnPrimaryText;
-    } else if (isSmartGreen) {
-        baseBg = m_isDarkMode ? RGB(16, 88, 54) : RGB(22, 140, 78);
-        hoverBg = m_isDarkMode ? RGB(20, 110, 68) : RGB(28, 165, 92);
-        pressBg = m_isDarkMode ? RGB(12, 70, 42) : RGB(18, 120, 66);
-        baseBorder = m_isDarkMode ? RGB(34, 197, 94) : RGB(22, 140, 78);
-        hoverBorder = RGB(52, 211, 153);
-        textColor = RGB(255, 255, 255);
     } else if (isChipActive) {
-        baseBg = m_isDarkMode ? RGB(28, 52, 90) : RGB(218, 232, 255);
-        hoverBg = m_isDarkMode ? RGB(36, 68, 115) : RGB(200, 222, 255);
-        pressBg = m_isDarkMode ? RGB(22, 42, 75) : RGB(185, 210, 250);
-        baseBorder = m_isDarkMode ? RGB(96, 165, 250) : RGB(37, 99, 235);
-        hoverBorder = RGB(96, 165, 250);
-        textColor = m_isDarkMode ? RGB(220, 238, 255) : RGB(20, 70, 160);
+        float tintAlpha = (m_uiStyle == UiStyle::LiquidGlass)
+            ? (m_isDarkMode ? 0.20f : 0.10f)
+            : (m_isDarkMode ? 0.16f : 0.12f);
+        ctrlPal.btnUtilBg     = BlendOver(pal.accentBlue, pal.surfaceRaised, tintAlpha);
+        ctrlPal.btnUtilHover  = BlendOver(pal.accentBlue, pal.surfaceHover, tintAlpha + 0.04f);
+        ctrlPal.btnUtilPress  = BlendOver(pal.accentBlue, pal.surfacePress, tintAlpha + 0.06f);
+        ctrlPal.btnUtilBorder = BlendOver(pal.accentBlue, pal.cardBg, 0.55f);
+        textColor = (m_uiStyle == UiStyle::LiquidGlass)
+            ? pal.textPrimary
+            : (m_isDarkMode ? pal.textPrimary : pal.accentText);
+        drawAccentBorder = true;
+    } else if (isTimedStartActive) {
+        ctrlPal.btnUtilBg     = pal.surfaceHover;
+        ctrlPal.btnUtilHover  = BlendOver(pal.textPrimary, pal.surfaceHover, 0.06f);
+        ctrlPal.btnUtilPress  = pal.surfacePress;
+        ctrlPal.btnUtilBorder = BlendOver(pal.accentBlue, pal.cardBg, 0.55f);
+        textColor = pal.textPrimary;
+        drawAccentBorder = true;
+    } else if (ctlId == IDC_BTN_BENCHMARK_CLOSE) {
+        if (m_uiStyle != UiStyle::LiquidGlass) {
+            ctrlPal.btnUtilBg     = pal.bg;
+            ctrlPal.btnUtilHover  = pal.surfaceRaised;
+            ctrlPal.btnUtilPress  = pal.surfacePress;
+            ctrlPal.btnUtilBorder = HairlineOver(pal, pal.bg, 0.08f);
+        }
+        textColor = pal.textSecondary;
     } else {
-        baseBg = pal.btnUtilBg;
-        hoverBg = pal.btnUtilHover;
-        pressBg = pal.btnUtilPress;
-        baseBorder = pal.btnUtilBorder;
-        hoverBorder = m_isDarkMode ? RGB(70, 85, 110) : RGB(180, 195, 220);
+        if (m_uiStyle != UiStyle::LiquidGlass) {
+            ctrlPal.btnUtilBorder = HairlineOver(pal, parentSurface, 0.08f);
+        }
         textColor = pal.btnUtilText;
     }
-
-    COLORREF curBg = isDisabled ? baseBg : (isPressed ? pressBg : LerpColor(baseBg, hoverBg, hoverVal));
-    COLORREF curBorder = isDisabled ? baseBorder : LerpColor(baseBorder, hoverBorder, hoverVal);
 
     HDC hdcMem = CreateCompatibleDC(hdc);
     HBITMAP hbmMem = CreateCompatibleBitmap(hdc, w, h);
@@ -1503,24 +1456,86 @@ void BenchmarkDialog::draw_custom_button(DRAWITEMSTRUCT* pDis) {
     HGDIOBJ oldBmp = SelectObject(hdcMem, hbmMem);
 
     RECT rcLocal = { 0, 0, w, h };
-    HBRUSH hbrParentBg = CreateSolidBrush(isInsideBar ? pal.cardBg : pal.bg);
-    FillRect(hdcMem, &rcLocal, hbrParentBg);
-    DeleteObject(hbrParentBg);
+    const float dpiScale = dpf(1.0f);
+    const float radiusPx = isInsideBar
+        ? dpf(NestedRadius(CardRadius(m_uiStyle), static_cast<float>(TOOLBAR_PAD_BASE)))
+        : dpf(ControlRadius(m_uiStyle));
 
     {
         Gdiplus::Graphics g(hdcMem);
         g.SetSmoothingMode(Gdiplus::SmoothingModeAntiAlias);
         g.SetPixelOffsetMode(Gdiplus::PixelOffsetModeHalf);
 
-        Gdiplus::GraphicsPath path;
-        AddRoundedRect(path, Gdiplus::RectF(0.5f, 0.5f, static_cast<float>(w) - 1.0f, static_cast<float>(h) - 1.0f), dpf(6.0f));
+        if (m_uiStyle == UiStyle::LiquidGlass) {
+            RECT rcParent{};
+            RECT rcBtnInParent = { 0, 0, w, h };
+            if (m_hWnd && IsWindow(m_hWnd) && GetClientRect(m_hWnd, &rcParent)) {
+                MapWindowPoints(pDis->hwndItem, m_hWnd, reinterpret_cast<POINT*>(&rcBtnInParent), 2);
+                RECT rcCanvasInBtn{
+                    rcParent.left - rcBtnInParent.left,
+                    rcParent.top - rcBtnInParent.top,
+                    rcParent.right - rcBtnInParent.left,
+                    rcParent.bottom - rcBtnInParent.top
+                };
+                PaintWindowCanvas(g, rcCanvasInBtn, pal, m_isDarkMode, m_uiStyle);
 
-        Gdiplus::SolidBrush br(Gdiplus::Color(255, GetRValue(curBg), GetGValue(curBg), GetBValue(curBg)));
-        g.FillPath(&br, &path);
+                if (isInsideBar) {
+                    int marginX = dp(UiMetrics::MARGIN_DIALOG);
+                    int contentW = std::max(dp(200), static_cast<int>(rcParent.right - rcParent.left) - (marginX * 2));
+                    Gdiplus::RectF rcToolbarInBtn(
+                        static_cast<float>(marginX - rcBtnInParent.left) + 0.5f,
+                        dpf(static_cast<float>(TOOLBAR_TOP_BASE)) - static_cast<float>(rcBtnInParent.top) + 0.5f,
+                        static_cast<float>(contentW) - 1.0f,
+                        dpf(static_cast<float>(TOOLBAR_HEIGHT_BASE)) - 1.0f
+                    );
+                    DrawSurfaceCard(g, rcToolbarInBtn, dpf(CardRadius(m_uiStyle)), pal, m_isDarkMode, m_uiStyle, false, dpiScale);
+                }
+            } else {
+                float normY = isInsideBar ? 0.16f : 0.94f;
+                Gdiplus::SolidBrush fallbackBr(ToGdip(isInsideBar ? pal.cardBg : SampleCanvasColor(normY, pal, m_isDarkMode, m_uiStyle)));
+                g.FillRectangle(&fallbackBr, 0, 0, w, h);
+            }
+        } else {
+            HBRUSH hbrParentBg = CreateSolidBrush(parentSurface);
+            FillRect(hdcMem, &rcLocal, hbrParentBg);
+            DeleteObject(hbrParentBg);
+        }
 
-        float penW = (isChipActive || isPrimary || isSmartGreen) ? 1.5f : 1.0f;
-        Gdiplus::Pen pen(Gdiplus::Color(255, GetRValue(curBorder), GetGValue(curBorder), GetBValue(curBorder)), penW);
-        g.DrawPath(&pen, &path);
+        Gdiplus::RectF btnRect(0.5f, 0.5f, static_cast<float>(w) - 1.0f, static_cast<float>(h) - 1.0f);
+        DrawControlSurface(
+            g, btnRect, radiusPx, ctrlPal, m_isDarkMode, m_uiStyle,
+            isPrimary, hoverVal > 0.5f, isPressed, isDisabled, hoverVal, dpiScale);
+
+        if (drawAccentBorder && !isDisabled) {
+            Gdiplus::GraphicsPath accentPath;
+            AddRoundedRect(accentPath, btnRect, radiusPx);
+            COLORREF borderCol = LerpColor(
+                BlendOver(pal.accentBlue, pal.cardBg, 0.55f),
+                pal.accentBlue,
+                hoverVal);
+            Gdiplus::Pen accentPen(ToGdip(borderCol), dpf(UiMetrics::HAIRLINE_PX));
+            g.DrawPath(&accentPen, &accentPath);
+        }
+
+        if (isPresets) {
+            float chevSize = dpf(4.0f);
+            float cx = static_cast<float>(w) - dpf(14.0f);
+            float cy = static_cast<float>(h) / 2.0f - dpf(1.5f);
+            Gdiplus::Pen chevPen(ToGdip(isDisabled ? pal.textDisabled : pal.textSecondary), dpf(UiMetrics::ICON_STROKE));
+            chevPen.SetStartCap(Gdiplus::LineCapRound);
+            chevPen.SetEndCap(Gdiplus::LineCapRound);
+            chevPen.SetLineJoin(Gdiplus::LineJoinRound);
+            Gdiplus::PointF chevPts[3] = {
+                Gdiplus::PointF(cx - chevSize, cy),
+                Gdiplus::PointF(cx, cy + chevSize),
+                Gdiplus::PointF(cx + chevSize, cy)
+            };
+            g.DrawLines(&chevPen, chevPts, 3);
+        }
+
+        if (isFocused && !isDisabled) {
+            DrawFocusRing(g, pal, btnRect, radiusPx, dpiScale);
+        }
     }
 
     wchar_t btnText[128] = {};
@@ -1528,18 +1543,17 @@ void BenchmarkDialog::draw_custom_button(DRAWITEMSTRUCT* pDis) {
 
     SetBkMode(hdcMem, TRANSPARENT);
     SetTextColor(hdcMem, textColor);
-    HFONT hFont = (isPrimary || isSmartGreen || isChipActive) ? m_hFontBold : m_hFontRegular;
+    HFONT hFont = (isPrimary || isChipActive || isTimedStartActive) ? m_hFontSemibold : m_hFontRegular;
     HGDIOBJ oldFont = SelectObject(hdcMem, hFont);
 
     RECT rcText = rcLocal;
-    if (isPressed && !isDisabled) {
-        rcText.left += 1;
-        rcText.top += 1;
-        rcText.right += 1;
-        rcText.bottom += 1;
+    if (isPresets) {
+        rcText.left += dp(UiMetrics::SPACE_12);
+        rcText.right -= dp(UiMetrics::SPACE_24);
+        DrawTextW(hdcMem, btnText, -1, &rcText, DT_LEFT | DT_VCENTER | DT_SINGLELINE | DT_END_ELLIPSIS);
+    } else {
+        DrawTextW(hdcMem, btnText, -1, &rcText, DT_CENTER | DT_VCENTER | DT_SINGLELINE | DT_END_ELLIPSIS);
     }
-
-    DrawTextW(hdcMem, btnText, -1, &rcText, DT_CENTER | DT_VCENTER | DT_SINGLELINE);
 
     SelectObject(hdcMem, oldFont);
     BitBlt(hdc, rc.left, rc.top, w, h, hdcMem, 0, 0, SRCCOPY);
@@ -1551,222 +1565,221 @@ void BenchmarkDialog::draw_custom_button(DRAWITEMSTRUCT* pDis) {
 
 void BenchmarkDialog::draw_list_item(Gdiplus::Graphics& g, size_t filteredIdx, int y, int width, int height, bool isSelected, bool isHovered) {
     if (filteredIdx >= m_filteredIndices.size()) return;
-    if (!m_gpFontTitle || !m_gpFontSub || !m_gpFontBadge || !m_gpFontPing) return;
+    if (!m_gpBodyRegular || !m_gpBodySemibold || !m_gpSmallRegular || !m_gpSmallSemibold || !m_gpMonoPing || !m_gpMonoMeta) return;
 
     size_t realIdx = m_filteredIndices[filteredIdx];
     if (realIdx >= m_items.size()) return;
 
     const auto& it = m_items[realIdx];
-    auto pal = GetPalette(m_isDarkMode);
+    auto pal = GetPalette(m_isDarkMode, m_uiStyle);
+
+    const float dpiScale = dpf(1.0f);
+    const float padX = dpf(static_cast<float>(UiMetrics::SPACE_16));
+    const float radius = dpf(ControlRadius(m_uiStyle));
 
     Gdiplus::RectF rcCard(0.5f, static_cast<float>(y) + 0.5f, static_cast<float>(width) - 1.0f, static_cast<float>(height) - 1.0f);
     Gdiplus::GraphicsPath cardPath;
-    AddRoundedRect(cardPath, rcCard, dpf(7.0f));
+    AddRoundedRect(cardPath, rcCard, radius);
 
     COLORREF bgCol = isSelected
-        ? (m_isDarkMode ? RGB(38, 48, 66) : RGB(228, 238, 255))
-        : pal.cardBg;
-    COLORREF borderCol = isSelected
-        ? (m_isDarkMode ? RGB(96, 165, 250) : RGB(37, 99, 235))
-        : (isHovered ? (m_isDarkMode ? RGB(75, 90, 115) : RGB(180, 195, 220)) : pal.cardBorder);
-    float borderWidth = isSelected ? 1.5f : 1.0f;
+        ? pal.surfaceRaised
+        : (isHovered ? BlendOver(pal.surfaceRaised, pal.cardBg, 0.55f) : pal.cardBg);
 
-    Gdiplus::SolidBrush cardBr(Gdiplus::Color(255, GetRValue(bgCol), GetGValue(bgCol), GetBValue(bgCol)));
-    Gdiplus::Pen cardPen(Gdiplus::Color(255, GetRValue(borderCol), GetGValue(borderCol), GetBValue(borderCol)), borderWidth);
-    g.FillPath(&cardBr, &cardPath);
-    g.DrawPath(&cardPen, &cardPath);
+    if (m_uiStyle == UiStyle::LiquidGlass) {
+        DrawSurfaceCard(g, rcCard, radius, pal, m_isDarkMode, m_uiStyle, isSelected || isHovered, dpiScale);
+        if (isSelected) {
+            Gdiplus::Pen selPen(ToGdip(pal.accentBlue, m_isDarkMode ? 165 : 185), dpf(UiMetrics::HAIRLINE_PX));
+            g.DrawPath(&selPen, &cardPath);
+        } else if (isHovered) {
+            Gdiplus::Pen hovPen(ToGdip(pal.textPrimary, m_isDarkMode ? 32 : 38), dpf(UiMetrics::HAIRLINE_PX));
+            g.DrawPath(&hovPen, &cardPath);
+        }
+    } else {
+        ColorPalette rowPal = pal;
+        if (!isSelected && isHovered) {
+            rowPal.cardBg = bgCol;
+        }
+        DrawSurfaceCard(g, rcCard, radius, rowPal, m_isDarkMode, m_uiStyle, isSelected, dpiScale);
+        if (isSelected) {
+            Gdiplus::Pen selPen(ToGdip(BlendOver(pal.accentBlue, pal.cardBg, 0.55f)), dpf(UiMetrics::HAIRLINE_PX));
+            g.DrawPath(&selPen, &cardPath);
+        } else if (isHovered) {
+            Gdiplus::Pen hovPen(ToGdip(HairlineOver(pal, pal.cardBg, 0.14f)), dpf(UiMetrics::HAIRLINE_PX));
+            g.DrawPath(&hovPen, &cardPath);
+        }
+    }
 
     if (isSelected) {
         Gdiplus::GraphicsPath selBarPath;
-        AddRoundedRect(selBarPath, Gdiplus::RectF(dpf(2.0f), static_cast<float>(y) + dpf(6.0f), dpf(3.5f), static_cast<float>(height) - dpf(12.0f)), dpf(2.0f));
-        Gdiplus::SolidBrush selBarBr(Gdiplus::Color(255, GetRValue(borderCol), GetGValue(borderCol), GetBValue(borderCol)));
+        AddRoundedRect(selBarPath,
+            Gdiplus::RectF(dpf(2.0f), static_cast<float>(y) + dpf(8.0f), dpf(3.0f), static_cast<float>(height) - dpf(16.0f)),
+            dpf(1.5f));
+        Gdiplus::SolidBrush selBarBr(ToGdip(pal.accentBlue));
         g.FillPath(&selBarBr, &selBarPath);
     }
 
-    float dotX = dpf(18.0f);
-    float dotY = static_cast<float>(y) + static_cast<float>(height) / 2.0f;
+    if (isSelected && m_listFocused) {
+        DrawFocusRing(g, pal, rcCard, radius, dpiScale);
+    }
+
+    // Signature 6px flat status node dot (no glow halo)
+    float dotDiam = dpf(static_cast<float>(UiMetrics::STATUS_DOT));
+    float dotR = dotDiam * 0.5f;
+    float dotX = padX + dotR;
+    float dotY = static_cast<float>(y) + static_cast<float>(height) * 0.5f;
+
     Gdiplus::Color dotColor;
     if (it.profile.is_dhcp) {
-        dotColor = Gdiplus::Color(255, 59, 130, 246);
+        dotColor = ToGdip(pal.accentBlue);
     } else if (it.current_ping > 0 && it.current_ping < 60) {
-        dotColor = Gdiplus::Color(255, 34, 197, 94);
+        dotColor = ToGdip(pal.accentGreen);
     } else if (it.current_ping >= 60 && it.current_ping <= 150) {
-        dotColor = Gdiplus::Color(255, 245, 158, 11);
-    } else if (it.current_ping > 150) {
-        dotColor = Gdiplus::Color(255, 239, 68, 68);
+        dotColor = ToGdip(pal.accentAmber);
+    } else if (it.current_ping > 150 || (it.current_ping <= 0 && !it.latency_history.empty())) {
+        dotColor = ToGdip(pal.accentRed);
     } else {
-        dotColor = Gdiplus::Color(255, 156, 163, 175);
+        dotColor = ToGdip(pal.textMuted);
     }
-
-    float auraR = dpf(7.0f);
-    float dotR  = dpf(4.0f);
-    Gdiplus::SolidBrush auraBr(Gdiplus::Color(55, dotColor.GetR(), dotColor.GetG(), dotColor.GetB()));
-    g.FillEllipse(&auraBr, dotX - auraR, dotY - auraR, auraR * 2.0f, auraR * 2.0f);
     Gdiplus::SolidBrush dotBr(dotColor);
-    g.FillEllipse(&dotBr, dotX - dotR, dotY - dotR, dotR * 2.0f, dotR * 2.0f);
+    g.FillEllipse(&dotBr, dotX - dotR, dotY - dotR, dotDiam, dotDiam);
 
-    Gdiplus::SolidBrush textPriBr(Gdiplus::Color(255, GetRValue(pal.textPrimary), GetGValue(pal.textPrimary), GetBValue(pal.textPrimary)));
-    Gdiplus::SolidBrush textSecBr(Gdiplus::Color(255, GetRValue(pal.textSecondary), GetGValue(pal.textSecondary), GetBValue(pal.textSecondary)));
+    // Fixed column geometry aligned with column header bar
+    const float traceW    = dpf(120.0f);
+    const float traceX    = static_cast<float>(width) - padX - traceW;
+    const float pingColW  = dpf(124.0f);
+    const float pingColX  = traceX - dpf(16.0f) - pingColW;
+    const float textLeft  = padX + dotDiam + dpf(12.0f);
+    const float maxNameColW = std::max(dpf(80.0f), pingColX - dpf(16.0f) - textLeft);
 
+    Gdiplus::SolidBrush textPriBr(ToGdip(pal.textPrimary));
+    Gdiplus::SolidBrush textSecBr(ToGdip(pal.textSecondary));
+    Gdiplus::SolidBrush textMutBr(ToGdip(pal.textMuted));
+
+    Gdiplus::StringFormat fmtLeft;
+    fmtLeft.SetTrimming(Gdiplus::StringTrimmingEllipsisCharacter);
+    fmtLeft.SetFormatFlags(Gdiplus::StringFormatFlagsNoWrap);
+
+    Gdiplus::StringFormat fmtRight;
+    fmtRight.SetAlignment(Gdiplus::StringAlignmentFar);
+    fmtRight.SetFormatFlags(Gdiplus::StringFormatFlagsNoWrap);
+
+    // Row line 1: Profile Name + at most quiet metadata / single winner label
     std::wstring pName = utf8_to_wide(it.profile.name);
-    float textLeft = dpf(34.0f);
-    float pingColX = static_cast<float>(width) - dpf(275.0f);
-    float maxBadgeX = pingColX - dpf(12.0f);
-
-    Gdiplus::StringFormat fmtSingle;
-    fmtSingle.SetTrimming(Gdiplus::StringTrimmingEllipsisCharacter);
-    fmtSingle.SetFormatFlags(Gdiplus::StringFormatFlagsNoWrap);
-
     Gdiplus::RectF nameBounds;
-    g.MeasureString(pName.c_str(), -1, m_gpFontTitle.get(), Gdiplus::PointF(0.0f, 0.0f), &nameBounds);
-    float drawNameW = std::min(nameBounds.Width + dpf(4.0f), std::max(dpf(60.0f), maxBadgeX - textLeft));
-    g.DrawString(pName.c_str(), -1, m_gpFontTitle.get(),
-        Gdiplus::RectF(textLeft, static_cast<float>(y) + dpf(6.0f), drawNameW, dpf(19.0f)), &fmtSingle, &textPriBr);
+    g.MeasureString(pName.c_str(), -1, m_gpBodySemibold.get(), Gdiplus::PointF(0.0f, 0.0f), &nameBounds);
+    float drawNameW = std::min(nameBounds.Width + dpf(4.0f), maxNameColW);
+    g.DrawString(pName.c_str(), -1, m_gpBodySemibold.get(),
+        Gdiplus::RectF(textLeft, static_cast<float>(y) + dpf(8.0f), drawNameW, dpf(20.0f)), &fmtLeft, &textPriBr);
 
-    float badgeX = textLeft + drawNameW + dpf(6.0f);
+    float tagX = textLeft + drawNameW + dpf(8.0f);
+    float tagMaxX = textLeft + maxNameColW;
 
-    auto drawInlineBadge = [&](const wchar_t* text, Gdiplus::Color col) {
-        Gdiplus::RectF bBounds;
-        g.MeasureString(text, -1, m_gpFontBadge.get(), Gdiplus::PointF(0.0f, 0.0f), &bBounds);
-        if (badgeX + bBounds.Width <= maxBadgeX) {
-            Gdiplus::SolidBrush bBr(col);
-            g.DrawString(text, -1, m_gpFontBadge.get(), Gdiplus::PointF(badgeX, static_cast<float>(y) + dpf(8.0f)), &bBr);
-            badgeX += bBounds.Width + dpf(6.0f);
+    auto drawQuietTag = [&](const wchar_t* text, COLORREF fg, COLORREF bg, bool accentTint) {
+        Gdiplus::RectF tb;
+        g.MeasureString(text, -1, m_gpSmallRegular.get(), Gdiplus::PointF(0.0f, 0.0f), &tb);
+        float pillW = tb.Width + dpf(8.0f);
+        float pillH = dpf(16.0f);
+        if (tagX + pillW > tagMaxX) return;
+
+        Gdiplus::RectF pillRc(tagX, static_cast<float>(y) + dpf(10.0f), pillW, pillH);
+        Gdiplus::GraphicsPath pillPath;
+        AddRoundedRect(pillPath, pillRc, dpf(TagRadius(m_uiStyle)));
+        Gdiplus::SolidBrush pillBr(ToGdip(bg));
+        g.FillPath(&pillBr, &pillPath);
+        if (accentTint) {
+            Gdiplus::Pen pillPen(ToGdip(fg, 70), dpf(UiMetrics::HAIRLINE_PX));
+            g.DrawPath(&pillPen, &pillPath);
+        } else {
+            Gdiplus::Pen pillPen(HairlineGdipColor(pal), dpf(UiMetrics::HAIRLINE_PX));
+            g.DrawPath(&pillPen, &pillPath);
         }
+        Gdiplus::SolidBrush txtBr(ToGdip(fg));
+        g.DrawString(text, -1, m_gpSmallRegular.get(),
+            Gdiplus::PointF(tagX + dpf(4.0f), static_cast<float>(y) + dpf(10.0f)), &txtBr);
+        tagX += pillW + dpf(4.0f);
     };
 
-    if (it.profile.is_smart_dns) {
-        drawInlineBadge(L"[SmartDNS]", Gdiplus::Color(255, 34, 197, 94));
-    }
+    const float tagBlend = (m_uiStyle == UiStyle::LiquidGlass)
+        ? (m_isDarkMode ? 0.14f : 0.08f)
+        : 0.12f;
+
     if (it.profile.id == m_currentActiveId) {
-        drawInlineBadge(L"[Текущий]", Gdiplus::Color(255, GetRValue(pal.accentBlue), GetGValue(pal.accentBlue), GetBValue(pal.accentBlue)));
+        drawQuietTag(L"Текущий", pal.accentText, BlendOver(pal.accentBlue, bgCol, tagBlend), true);
     }
-    if (it.is_fastest_smart) {
-        drawInlineBadge(L"[Быстрый Smart]", Gdiplus::Color(255, 34, 197, 94));
+    if (it.profile.is_smart_dns) {
+        drawQuietTag(L"SmartDNS", pal.textSecondary, pal.surfaceRaised, false);
     }
-    if (it.is_most_stable_smart) {
-        drawInlineBadge(L"[Стабильный Smart]", Gdiplus::Color(255, 59, 130, 246));
-    }
-    if (it.is_fastest && !it.is_fastest_smart) {
-        drawInlineBadge(L"[Самый быстрый]", Gdiplus::Color(255, 34, 197, 94));
-    }
-    if (it.is_most_stable && !it.is_most_stable_smart) {
-        drawInlineBadge(L"[Самый стабильный]", Gdiplus::Color(255, 59, 130, 246));
+    if (it.is_fastest_smart || it.is_fastest) {
+        drawQuietTag(L"Быстрый", pal.accentGreen, BlendOver(pal.accentGreen, bgCol, tagBlend), true);
+    } else if (it.is_most_stable_smart || it.is_most_stable) {
+        drawQuietTag(L"Стабильный", pal.accentText, BlendOver(pal.accentBlue, bgCol, tagBlend), true);
     }
 
+    // Row line 2: Tabular monospace endpoint + avg/min/jitter summary
     std::wstring subInfo;
     if (it.profile.is_dhcp) {
-        subInfo = L"DHCP роутера/провайдера";
+        subInfo = L"DHCP роутера или провайдера";
     } else {
         std::string dispIp = select_profile_target_ip(it.profile);
         if (!dispIp.empty()) {
-            subInfo = L"IP: " + utf8_to_wide(dispIp);
+            subInfo = utf8_to_wide(dispIp);
         } else if (!it.doh_template.empty()) {
-            subInfo = L"DoH: " + utf8_to_wide(it.doh_template);
+            subInfo = utf8_to_wide(it.doh_template);
         } else {
-            subInfo = L"IP: —";
+            subInfo = L"—";
         }
         if (it.avg_ping > 0) {
             std::wstringstream ss;
-            ss << std::fixed << std::setprecision(1);
-            ss << L"  \u2022  Ср: " << it.avg_ping << L" ms  \u2022  Мин: " << it.min_ping << L"  \u2022  Джиттер: \u00B1" << it.jitter << L" ms";
+            ss << L"  \u00B7  ср. " << it.avg_ping << L" мс  \u00B7  мин. " << it.min_ping << L" мс  \u00B7  \u00B1"
+               << static_cast<int>(std::lround(it.jitter)) << L" мс";
             subInfo += ss.str();
         } else if (!it.profile.unblocked_summary.empty() && it.profile.is_smart_dns) {
-            subInfo += L"  \u2022  " + utf8_to_wide(it.profile.unblocked_summary);
+            subInfo += L"  \u00B7  " + utf8_to_wide(it.profile.unblocked_summary);
         }
     }
-    g.DrawString(subInfo.c_str(), -1, m_gpFontSub.get(),
-        Gdiplus::RectF(textLeft, static_cast<float>(y) + dpf(26.0f), std::max(dpf(60.0f), pingColX - dpf(40.0f)), dpf(18.0f)), &fmtSingle, &textSecBr);
+    g.DrawString(subInfo.c_str(), -1, m_gpMonoMeta.get(),
+        Gdiplus::RectF(textLeft, static_cast<float>(y) + dpf(28.0f), maxNameColW, dpf(16.0f)), &fmtLeft, &textMutBr);
 
+    // Column 2: Right-aligned tabular monospace latency + reliability
     std::wstring pingValStr;
     Gdiplus::Color pingTextColor;
     if (it.profile.is_dhcp) {
         pingValStr = L"Авто";
-        pingTextColor = Gdiplus::Color(255, GetRValue(pal.accentBlue), GetGValue(pal.accentBlue), GetBValue(pal.accentBlue));
+        pingTextColor = ToGdip(pal.accentText);
     } else if (it.current_ping > 0) {
-        pingValStr = std::to_wstring(it.current_ping) + L" ms";
+        pingValStr = std::to_wstring(it.current_ping) + L" мс";
         pingTextColor = dotColor;
     } else if (it.current_ping == -1 && it.latency_history.empty()) {
-        pingValStr = L"Опрос...";
-        pingTextColor = Gdiplus::Color(255, GetRValue(pal.textMuted), GetGValue(pal.textMuted), GetBValue(pal.textMuted));
+        pingValStr = L"Опрос";
+        pingTextColor = ToGdip(pal.textMuted);
     } else {
-        pingValStr = L"Таймаут";
-        pingTextColor = Gdiplus::Color(255, 239, 68, 68);
+        pingValStr = L"Тайм-аут";
+        pingTextColor = ToGdip(pal.accentRed);
     }
 
     Gdiplus::SolidBrush pingTextBr(pingTextColor);
-    g.DrawString(pingValStr.c_str(), -1, m_gpFontPing.get(), Gdiplus::PointF(pingColX, static_cast<float>(y) + dpf(6.0f)), &pingTextBr);
+    g.DrawString(pingValStr.c_str(), -1, m_gpMonoPing.get(),
+        Gdiplus::RectF(pingColX, static_cast<float>(y) + dpf(8.0f), pingColW, dpf(20.0f)), &fmtRight, &pingTextBr);
 
     std::wstring qualStr = it.quality_label;
     if (it.total_queries > 1 && !it.profile.is_dhcp) {
-        qualStr += L" (" + std::to_wstring(static_cast<int>(it.reliability)) + L"%)";
+        qualStr += L" \u00B7 " + std::to_wstring(static_cast<int>(std::lround(it.reliability))) + L"%";
     }
-    g.DrawString(qualStr.c_str(), -1, m_gpFontSub.get(), Gdiplus::PointF(pingColX, static_cast<float>(y) + dpf(26.0f)), &textSecBr);
+    g.DrawString(qualStr.c_str(), -1, m_gpSmallRegular.get(),
+        Gdiplus::RectF(pingColX, static_cast<float>(y) + dpf(28.0f), pingColW, dpf(16.0f)), &fmtRight, &textSecBr);
 
-    // Mini Sparkline Graph
-    float graphW = dpf(140.0f);
-    float graphH = dpf(34.0f);
-    float graphX = static_cast<float>(width) - graphW - dpf(10.0f);
-    float graphY = static_cast<float>(y) + (static_cast<float>(height) - graphH) / 2.0f;
+    // Column 3: Frameless 1.25px hairline latency trace (no inner box, no glow halo, no polygon wash)
+    const float traceTop    = static_cast<float>(y) + dpf(12.0f);
+    const float traceBottom = static_cast<float>(y) + static_cast<float>(height) - dpf(12.0f);
+    const float traceH      = std::max(dpf(8.0f), traceBottom - traceTop);
 
-    Gdiplus::GraphicsPath graphCont;
-    AddRoundedRect(graphCont, Gdiplus::RectF(graphX, graphY, graphW, graphH), dpf(6.0f));
-    Gdiplus::SolidBrush graphBgBr(Gdiplus::Color(255, GetRValue(pal.graphBg), GetGValue(pal.graphBg), GetBValue(pal.graphBg)));
-    Gdiplus::Pen graphBorderPen(Gdiplus::Color(255, GetRValue(pal.graphBorder), GetGValue(pal.graphBorder), GetBValue(pal.graphBorder)), 1.0f);
-    g.FillPath(&graphBgBr, &graphCont);
-    g.DrawPath(&graphBorderPen, &graphCont);
+    Gdiplus::Pen basePen(HairlineGdipColor(pal, 18), dpf(1.0f));
+    g.DrawLine(&basePen, traceX, traceBottom, traceX + traceW, traceBottom);
 
-    Gdiplus::Pen gridPen(Gdiplus::Color(60, GetRValue(pal.graphGrid), GetGValue(pal.graphGrid), GetBValue(pal.graphGrid)), 1.0f);
-    gridPen.SetDashStyle(Gdiplus::DashStyleDash);
-    g.DrawLine(&gridPen, graphX + dpf(4.0f), graphY + graphH / 2.0f, graphX + graphW - dpf(4.0f), graphY + graphH / 2.0f);
-
-    const auto& hist = it.latency_history;
-    if (!hist.empty()) {
-        float pLeft   = graphX + dpf(6.0f);
-        float pRight  = graphX + graphW - dpf(6.0f);
-        float pTop    = graphY + dpf(5.0f);
-        float pBottom = graphY + graphH - dpf(5.0f);
-        float pWidth  = std::max(1.0f, pRight - pLeft);
-        float pHeight = std::max(1.0f, pBottom - pTop);
-
-        int maxMs = 70;
-        for (int v : hist) {
-            if (v > maxMs) maxMs = std::min(300, v + 15);
-        }
-
-        std::vector<Gdiplus::PointF> pts;
-        pts.reserve(hist.size());
-        size_t n = hist.size();
-
-        for (size_t k = 0; k < n; ++k) {
-            int val = hist[k];
-            float px = (n == 1) ? (pLeft + pWidth / 2.0f) : (pLeft + static_cast<float>(k) * pWidth / static_cast<float>(n - 1));
-            float py = (val <= 0) ? pBottom : (pBottom - (static_cast<float>(std::min(val, maxMs)) * pHeight / static_cast<float>(maxMs)));
-            pts.push_back(Gdiplus::PointF(px, py));
-        }
-
-        if (pts.size() >= 2) {
-            std::vector<Gdiplus::PointF> poly = pts;
-            poly.push_back(Gdiplus::PointF(pts.back().X, pBottom));
-            poly.push_back(Gdiplus::PointF(pts.front().X, pBottom));
-            Gdiplus::SolidBrush fillBr(Gdiplus::Color(45, dotColor.GetR(), dotColor.GetG(), dotColor.GetB()));
-            g.FillPolygon(&fillBr, poly.data(), static_cast<int>(poly.size()));
-
-            Gdiplus::Pen curvePen(dotColor, dpf(1.8f));
-            curvePen.SetLineJoin(Gdiplus::LineJoinRound);
-            curvePen.SetStartCap(Gdiplus::LineCapRound);
-            curvePen.SetEndCap(Gdiplus::LineCapRound);
-            g.DrawLines(&curvePen, pts.data(), static_cast<int>(pts.size()));
-        }
-
-        Gdiplus::PointF lastPt = pts.back();
-        float haloR = dpf(4.5f);
-        float ptR   = dpf(2.5f);
-        Gdiplus::SolidBrush dotHalo(Gdiplus::Color(65, dotColor.GetR(), dotColor.GetG(), dotColor.GetB()));
-        g.FillEllipse(&dotHalo, lastPt.X - haloR, lastPt.Y - haloR, haloR * 2.0f, haloR * 2.0f);
-        Gdiplus::SolidBrush dotSolid(dotColor);
-        g.FillEllipse(&dotSolid, lastPt.X - ptR, lastPt.Y - ptR, ptR * 2.0f, ptR * 2.0f);
-    }
+    const bool highlight = isSelected || it.is_fastest || it.is_fastest_smart || it.profile.id == m_currentActiveId;
+    DrawLatencyTrace(g, it.latency_history, Gdiplus::RectF(traceX, traceTop, traceW, traceH),
+                     highlight ? ToGdip(pal.accentBlue) : ToGdip(pal.textMuted, 200),
+                     dpf(1.25f), dpf(2.0f), false);
 }
 
 LRESULT CALLBACK BenchmarkDialog::dialog_proc_thunk(HWND hWnd, UINT uMsg, WPARAM wParam, LPARAM lParam) {
@@ -1790,7 +1803,7 @@ LRESULT BenchmarkDialog::handle_message(HWND hWnd, UINT uMsg, WPARAM wParam, LPA
     switch (uMsg) {
     case WM_GETMINMAXINFO: {
         auto* pMMI = reinterpret_cast<MINMAXINFO*>(lParam);
-        RECT rcMin = { 0, 0, dp(740), dp(540) };
+        RECT rcMin = { 0, 0, dp(DIALOG_MIN_WIDTH), dp(DIALOG_MIN_HEIGHT) };
         adjust_window_rect_for_dpi(&rcMin, GetWindowLongW(hWnd, GWL_STYLE), FALSE, GetWindowLongW(hWnd, GWL_EXSTYLE), m_dpi);
         int minW = rcMin.right - rcMin.left;
         int minH = rcMin.bottom - rcMin.top;
@@ -1867,75 +1880,104 @@ LRESULT BenchmarkDialog::handle_message(HWND hWnd, UINT uMsg, WPARAM wParam, LPA
         }
         HGDIOBJ oldBmp = SelectObject(hdcMem, hbmMem);
 
-        auto pal = GetPalette(m_isDarkMode);
+        auto pal = GetPalette(m_isDarkMode, m_uiStyle);
 
-        HBRUSH hbrBg = CreateSolidBrush(pal.bg);
-        FillRect(hdcMem, &rc, hbrBg);
-        DeleteObject(hbrBg);
-
-        if (m_gpHeaderTitle && m_gpHeaderSub && m_gpHeaderBold) {
+        {
             Gdiplus::Graphics g(hdcMem);
             g.SetSmoothingMode(Gdiplus::SmoothingModeAntiAlias);
             g.SetPixelOffsetMode(Gdiplus::PixelOffsetModeHalf);
             g.SetTextRenderingHint(Gdiplus::TextRenderingHintClearTypeGridFit);
 
-            int marginX = dp(20);
-            int contentW = std::max(dp(200), w - (marginX * 2));
+            PaintWindowCanvas(g, rc, pal, m_isDarkMode, m_uiStyle);
 
-            Gdiplus::SolidBrush textPriBr(Gdiplus::Color(255, GetRValue(pal.textPrimary), GetGValue(pal.textPrimary), GetBValue(pal.textPrimary)));
-            Gdiplus::SolidBrush textSecBr(Gdiplus::Color(255, GetRValue(pal.textSecondary), GetGValue(pal.textSecondary), GetBValue(pal.textSecondary)));
+            if (m_gpHeaderTitle && m_gpBodyRegular && m_gpBodySemibold && m_gpSmallRegular && m_gpSmallSemibold) {
+                const float dpiScale = dpf(1.0f);
+                const float cardRadius = dpf(CardRadius(m_uiStyle));
+                int marginX = dp(UiMetrics::MARGIN_DIALOG);
+                int contentW = std::max(dp(200), w - (marginX * 2));
 
-            g.DrawString(L"Тест скорости и стабильности DNS", -1, m_gpHeaderTitle.get(),
-                Gdiplus::PointF(static_cast<float>(marginX), dpf(12.0f)), &textPriBr);
-            g.DrawString(L"Замер отклика DNS-серверов в реальном времени и тестирование стабильности для любого выбранного сайта.",
-                -1, m_gpHeaderSub.get(), Gdiplus::PointF(static_cast<float>(marginX), dpf(36.0f)), &textSecBr);
+                Gdiplus::SolidBrush textPriBr(ToGdip(pal.textPrimary));
+                Gdiplus::SolidBrush textSecBr(ToGdip(pal.textSecondary));
+                Gdiplus::SolidBrush textMutBr(ToGdip(pal.textMuted));
 
-            // Row 1 Bar Background
-            Gdiplus::RectF rcBar1(static_cast<float>(marginX), dpf(58.0f), static_cast<float>(contentW), dpf(38.0f));
-            Gdiplus::GraphicsPath bar1Path;
-            AddRoundedRect(bar1Path, rcBar1, dpf(7.0f));
-            Gdiplus::SolidBrush barCardBr(Gdiplus::Color(255, GetRValue(pal.cardBg), GetGValue(pal.cardBg), GetBValue(pal.cardBg)));
-            Gdiplus::Pen barPen(Gdiplus::Color(255, GetRValue(pal.cardBorder), GetGValue(pal.cardBorder), GetBValue(pal.cardBorder)), 1.0f);
-            g.FillPath(&barCardBr, &bar1Path);
-            g.DrawPath(&barPen, &bar1Path);
+                Gdiplus::StringFormat fmtSingle;
+                fmtSingle.SetTrimming(Gdiplus::StringTrimmingEllipsisCharacter);
+                fmtSingle.SetFormatFlags(Gdiplus::StringFormatFlagsNoWrap);
 
-            g.DrawString(L"Сайт:", -1, m_gpHeaderBold.get(),
-                Gdiplus::PointF(static_cast<float>(marginX + dp(10)), dpf(68.0f)), &textPriBr);
+                Gdiplus::StringFormat fmtRight;
+                fmtRight.SetAlignment(Gdiplus::StringAlignmentFar);
+                fmtRight.SetFormatFlags(Gdiplus::StringFormatFlagsNoWrap);
 
-            // Modern rounded Domain input container (replaces legacy 3D WS_EX_CLIENTEDGE)
-            {
-                Gdiplus::RectF domRc(
-                    static_cast<float>(m_domainBoxRect.left) + 0.5f,
-                    static_cast<float>(m_domainBoxRect.top) + 0.5f,
-                    static_cast<float>(std::max<LONG>(20, m_domainBoxRect.right - m_domainBoxRect.left)) - 1.0f,
-                    static_cast<float>(std::max<LONG>(16, m_domainBoxRect.bottom - m_domainBoxRect.top)) - 1.0f
+                g.DrawString(L"Тест скорости и стабильности DNS", -1, m_gpHeaderTitle.get(),
+                    Gdiplus::PointF(static_cast<float>(marginX), dpf(16.0f)), &textPriBr);
+                g.DrawString(L"Сравнение времени отклика и стабильности DNS для выбранного сайта",
+                    -1, m_gpSmallRegular.get(),
+                    Gdiplus::RectF(static_cast<float>(marginX), dpf(40.0f), static_cast<float>(contentW), dpf(16.0f)),
+                    &fmtSingle, &textSecBr);
+
+                // Unified Control Toolbar Panel
+                Gdiplus::RectF rcToolbar(
+                    static_cast<float>(marginX) + 0.5f,
+                    dpf(static_cast<float>(TOOLBAR_TOP_BASE)) + 0.5f,
+                    static_cast<float>(contentW) - 1.0f,
+                    dpf(static_cast<float>(TOOLBAR_HEIGHT_BASE)) - 1.0f
                 );
-                Gdiplus::GraphicsPath domPath;
-                AddRoundedRect(domPath, domRc, dpf(5.0f));
-                Gdiplus::SolidBrush domBgBr(Gdiplus::Color(255, GetRValue(pal.bg), GetGValue(pal.bg), GetBValue(pal.bg)));
-                g.FillPath(&domBgBr, &domPath);
-                bool domActive = (m_domainEditFocused || m_domainEditHovered);
-                COLORREF domBorderCol = domActive ? pal.accentBlue : pal.cardBorder;
-                Gdiplus::Pen domBorderPen(Gdiplus::Color(255, GetRValue(domBorderCol), GetGValue(domBorderCol), GetBValue(domBorderCol)), domActive ? 1.5f : 1.0f);
-                g.DrawPath(&domBorderPen, &domPath);
-            }
+                DrawSurfaceCard(g, rcToolbar, cardRadius, pal, m_isDarkMode, m_uiStyle, false, dpiScale);
 
-            // Row 2 Bar Background
-            Gdiplus::RectF rcBar2(static_cast<float>(marginX), dpf(102.0f), static_cast<float>(contentW), dpf(40.0f));
-            Gdiplus::GraphicsPath bar2Path;
-            AddRoundedRect(bar2Path, rcBar2, dpf(7.0f));
-            g.FillPath(&barCardBr, &bar2Path);
-            g.DrawPath(&barPen, &bar2Path);
+                // Subtle inner horizontal divider between Row 1 and Row 2
+                Gdiplus::Pen hairlinePen(HairlineGdipColor(pal), dpf(UiMetrics::HAIRLINE_PX));
+                float dividerY = dpf(static_cast<float>(TOOLBAR_TOP_BASE + TOOLBAR_HEIGHT_BASE / 2));
+                g.DrawLine(&hairlinePen,
+                    static_cast<float>(marginX) + dpf(12.0f), dividerY,
+                    static_cast<float>(marginX + contentW) - dpf(12.0f), dividerY);
 
-            g.DrawString(L"Тест:", -1, m_gpHeaderBold.get(),
-                Gdiplus::PointF(static_cast<float>(marginX + dp(10)), dpf(113.0f)), &textPriBr);
+                g.DrawString(L"Сайт", -1, m_gpSmallRegular.get(),
+                    Gdiplus::PointF(static_cast<float>(marginX + dp(UiMetrics::SPACE_16)), dpf(static_cast<float>(TOOLBAR_ROW1_Y_BASE + 8))),
+                    &textMutBr);
 
-            // Row 3 Status & Dual Verdict Card
-            Gdiplus::RectF rcVerdict(static_cast<float>(marginX), dpf(148.0f), static_cast<float>(contentW), dpf(66.0f));
-            Gdiplus::GraphicsPath vPath;
-            AddRoundedRect(vPath, rcVerdict, dpf(7.0f));
-            g.FillPath(&barCardBr, &vPath);
-            g.DrawPath(&barPen, &vPath);
+                // Rounded Domain input container harmonized with WM_CTLCOLOREDIT
+                {
+                    float ctrlRadius = dpf(NestedRadius(CardRadius(m_uiStyle), static_cast<float>(TOOLBAR_PAD_BASE)));
+                    Gdiplus::RectF domRc(
+                        static_cast<float>(m_domainBoxRect.left) + 0.5f,
+                        static_cast<float>(m_domainBoxRect.top) + 0.5f,
+                        static_cast<float>(std::max<LONG>(20, m_domainBoxRect.right - m_domainBoxRect.left)) - 1.0f,
+                        static_cast<float>(std::max<LONG>(16, m_domainBoxRect.bottom - m_domainBoxRect.top)) - 1.0f
+                    );
+                    Gdiplus::GraphicsPath domPath;
+                    AddRoundedRect(domPath, domRc, ctrlRadius);
+                    COLORREF inputBg = (m_uiStyle == UiStyle::LiquidGlass) ? pal.surfaceRaised : pal.bgDeep;
+                    Gdiplus::SolidBrush domBgBr(ToGdip(inputBg));
+                    g.FillPath(&domBgBr, &domPath);
+
+                    if (m_uiStyle == UiStyle::LiquidGlass) {
+                        Gdiplus::Pen domBorderPen(
+                            m_domainEditHovered ? ToGdip(pal.textPrimary, m_isDarkMode ? 48 : 56) : ToGdip(pal.btnUtilBorder),
+                            dpf(UiMetrics::HAIRLINE_PX));
+                        g.DrawPath(&domBorderPen, &domPath);
+                    } else if (!m_domainEditFocused) {
+                        Gdiplus::Color domBorderCol = m_domainEditHovered ? HairlineGdipColor(pal, 40) : HairlineGdipColor(pal);
+                        Gdiplus::Pen domBorderPen(domBorderCol, dpf(UiMetrics::HAIRLINE_PX));
+                        g.DrawPath(&domBorderPen, &domPath);
+                    }
+
+                    if (m_domainEditFocused) {
+                        DrawFocusRing(g, pal, domRc, ctrlRadius, dpiScale);
+                    }
+                }
+
+                g.DrawString(L"Тест", -1, m_gpSmallRegular.get(),
+                    Gdiplus::PointF(static_cast<float>(marginX + dp(UiMetrics::SPACE_16)), dpf(static_cast<float>(TOOLBAR_ROW2_Y_BASE + 8))),
+                    &textMutBr);
+
+                // Status & Dual Verdict Card
+                Gdiplus::RectF rcVerdict(
+                    static_cast<float>(marginX) + 0.5f,
+                    dpf(static_cast<float>(VERDICT_TOP_BASE)) + 0.5f,
+                    static_cast<float>(contentW) - 1.0f,
+                    dpf(static_cast<float>(VERDICT_HEIGHT_BASE)) - 1.0f
+                );
+                DrawSurfaceCard(g, rcVerdict, cardRadius, pal, m_isDarkMode, m_uiStyle, false, dpiScale);
 
             std::wstring currentDomainWide;
             {
@@ -1959,60 +2001,93 @@ LRESULT BenchmarkDialog::handle_message(HWND hWnd, UINT uMsg, WPARAM wParam, LPA
                 vFastest = m_verdictFastest;
             }
 
+            float cardPadX = static_cast<float>(marginX + dp(UiMetrics::CARD_PAD));
+            float cardInnerW = static_cast<float>(std::max(dp(40), contentW - (dp(UiMetrics::CARD_PAD) * 2)));
+
             if (isTimed) {
-                int remainSec = std::max(0, totalSec - elapsedSec);
-                std::wstring testMsg = L"Идет замер стабильности для \"" + currentDomainWide +
-                    L"\" \u2022 Осталось: " + std::to_wstring(remainSec) +
-                    L" сек (секунда " + std::to_wstring(elapsedSec) + L" из " + std::to_wstring(totalSec) + L")";
+                std::wstring testMsg = L"Замер " + currentDomainWide + L" \u00B7 " +
+                    std::to_wstring(elapsedSec) + L" из " + std::to_wstring(totalSec) + L" с";
                 if (isPaused) {
-                    testMsg += L" [Пауза]";
+                    testMsg += L" (пауза)";
                 }
-                g.DrawString(testMsg.c_str(), -1, m_gpHeaderBold.get(),
-                    Gdiplus::PointF(static_cast<float>(marginX + dp(16)), dpf(158.0f)), &textPriBr);
+                g.DrawString(testMsg.c_str(), -1, m_gpBodySemibold.get(),
+                    Gdiplus::RectF(cardPadX, dpf(static_cast<float>(VERDICT_TOP_BASE + 8)), cardInnerW, dpf(20.0f)),
+                    &fmtSingle, &textPriBr);
 
-                float progX = static_cast<float>(marginX + dp(16));
-                float progY = dpf(186.0f);
-                float progW = static_cast<float>(std::max(dp(40), contentW - dp(32)));
-                float progH = dpf(10.0f);
+                float progY = dpf(static_cast<float>(VERDICT_TOP_BASE + 36));
+                float progH = dpf(4.0f);
 
-                Gdiplus::RectF rcTrack(progX, progY, progW, progH);
+                Gdiplus::RectF rcTrack(cardPadX, progY, cardInnerW, progH);
                 Gdiplus::GraphicsPath trackPath;
-                AddRoundedRect(trackPath, rcTrack, dpf(5.0f));
-                Gdiplus::SolidBrush trackBg(m_isDarkMode ? Gdiplus::Color(255, 38, 44, 56) : Gdiplus::Color(255, 226, 232, 240));
+                AddRoundedRect(trackPath, rcTrack, dpf(2.0f));
+                COLORREF trackCol = (m_uiStyle == UiStyle::LiquidGlass) ? pal.bgDeep : pal.surfaceRaised;
+                Gdiplus::SolidBrush trackBg(ToGdip(trackCol));
                 g.FillPath(&trackBg, &trackPath);
 
                 float ratio = std::clamp(static_cast<float>(elapsedSec) / static_cast<float>(totalSec), 0.0f, 1.0f);
                 if (ratio > 0.01f) {
-                    float fillW = std::max(dpf(10.0f), progW * ratio);
-                    Gdiplus::RectF rcFill(progX, progY, fillW, progH);
+                    float fillW = std::max(dpf(8.0f), cardInnerW * ratio);
+                    Gdiplus::RectF rcFill(cardPadX, progY, fillW, progH);
                     Gdiplus::GraphicsPath fillPath;
-                    AddRoundedRect(fillPath, rcFill, dpf(5.0f));
-                    Gdiplus::SolidBrush fillBr(Gdiplus::Color(255, 34, 197, 94));
+                    AddRoundedRect(fillPath, rcFill, dpf(2.0f));
+                    Gdiplus::SolidBrush fillBr(ToGdip(pal.accentBlue));
                     g.FillPath(&fillBr, &fillPath);
                 }
             } else if (timedDone && (!vSmartFastest.empty() || !vFastest.empty())) {
-                float halfW = static_cast<float>(contentW - dp(24)) / 2.0f;
+                float halfW = cardInnerW * 0.5f;
 
-                Gdiplus::SolidBrush greenTextBr(Gdiplus::Color(255, 34, 197, 94));
-                g.DrawString(L"Самый быстрый SmartDNS:", -1, m_gpHeaderBold.get(),
-                    Gdiplus::PointF(static_cast<float>(marginX + dp(14)), dpf(156.0f)), &greenTextBr);
-                g.DrawString(vSmartFastest.c_str(), -1, m_gpHeaderSub.get(),
-                    Gdiplus::PointF(static_cast<float>(marginX + dp(14)), dpf(178.0f)), &textPriBr);
+                Gdiplus::SolidBrush greenTextBr(ToGdip(pal.accentGreen));
+                g.DrawString(L"Лучший SmartDNS", -1, m_gpSmallSemibold.get(),
+                    Gdiplus::PointF(cardPadX, dpf(static_cast<float>(VERDICT_TOP_BASE + 8))), &greenTextBr);
+                g.DrawString(vSmartFastest.c_str(), -1, m_gpSmallRegular.get(),
+                    Gdiplus::RectF(cardPadX, dpf(static_cast<float>(VERDICT_TOP_BASE + 28)), halfW - dpf(12.0f), dpf(18.0f)),
+                    &fmtSingle, &textPriBr);
 
-                Gdiplus::SolidBrush blueTextBr(Gdiplus::Color(255, 59, 130, 246));
-                g.DrawString(L"Самый быстрый среди всех:", -1, m_gpHeaderBold.get(),
-                    Gdiplus::PointF(static_cast<float>(marginX + dp(14)) + halfW, dpf(156.0f)), &blueTextBr);
-                g.DrawString(vFastest.c_str(), -1, m_gpHeaderSub.get(),
-                    Gdiplus::PointF(static_cast<float>(marginX + dp(14)) + halfW, dpf(178.0f)), &textPriBr);
+                Gdiplus::SolidBrush accentTextBr(ToGdip(pal.accentText));
+                g.DrawString(L"Быстрейший среди всех", -1, m_gpSmallSemibold.get(),
+                    Gdiplus::PointF(cardPadX + halfW, dpf(static_cast<float>(VERDICT_TOP_BASE + 8))), &accentTextBr);
+                g.DrawString(vFastest.c_str(), -1, m_gpSmallRegular.get(),
+                    Gdiplus::RectF(cardPadX + halfW, dpf(static_cast<float>(VERDICT_TOP_BASE + 28)), halfW, dpf(18.0f)),
+                    &fmtSingle, &textPriBr);
             } else {
-                std::wstring readyMsg = L"Целевой сайт: " + currentDomainWide + L"  \u2022  " +
-                    (isPaused ? L"Мониторинг приостановлен" : L"Автомониторинг активен (опрос каждые 1.0 сек)");
-                g.DrawString(readyMsg.c_str(), -1, m_gpHeaderBold.get(),
-                    Gdiplus::PointF(static_cast<float>(marginX + dp(16)), dpf(158.0f)), &textPriBr);
+                std::wstring readyMsg = L"Домен: " + currentDomainWide + L"  \u00B7  " +
+                    (isPaused ? L"мониторинг на паузе" : L"автоопрос, интервал 1 с");
+                g.DrawString(readyMsg.c_str(), -1, m_gpBodySemibold.get(),
+                    Gdiplus::RectF(cardPadX, dpf(static_cast<float>(VERDICT_TOP_BASE + 8)), cardInnerW, dpf(20.0f)),
+                    &fmtSingle, &textPriBr);
 
-                std::wstring hintMsg = L"Нажмите «Старт» для замера стабильности с определением лучшего SmartDNS, или выберите сервер из списка.";
-                g.DrawString(hintMsg.c_str(), -1, m_gpHeaderSub.get(),
-                    Gdiplus::PointF(static_cast<float>(marginX + dp(16)), dpf(180.0f)), &textSecBr);
+                std::wstring hintMsg = L"Нажмите «Старт» для замера стабильности и выбора лучшего SmartDNS или выберите сервер из списка";
+                g.DrawString(hintMsg.c_str(), -1, m_gpSmallRegular.get(),
+                    Gdiplus::RectF(cardPadX, dpf(static_cast<float>(VERDICT_TOP_BASE + 32)), cardInnerW, dpf(16.0f)),
+                    &fmtSingle, &textSecBr);
+            }
+
+            // Column Header Strip aligned with list row columns
+            {
+                bool needScroll = false;
+                {
+                    std::lock_guard<std::mutex> lock(m_itemsMutex);
+                    int listAvailH = std::max(dp(80), h - dp(LIST_TOP_BASE) - dp(FOOTER_BTN_H_BASE) - dp(FOOTER_MARGIN_BOTTOM_BASE) - dp(FOOTER_GAP_BASE));
+                    needScroll = (static_cast<int>(m_filteredIndices.size()) * get_row_step()) > listAvailH;
+                }
+                float itemW = needScroll
+                    ? static_cast<float>(std::max(dp(180), contentW - dp(UiMetrics::SCROLL_RESERVE)))
+                    : static_cast<float>(contentW);
+                float padX = dpf(static_cast<float>(UiMetrics::SPACE_16));
+                float textLeft = static_cast<float>(marginX) + padX + dpf(static_cast<float>(UiMetrics::STATUS_DOT)) + dpf(12.0f);
+                float traceW = dpf(120.0f);
+                float traceX = static_cast<float>(marginX) + itemW - padX - traceW;
+                float pingColW = dpf(124.0f);
+                float pingColX = traceX - dpf(16.0f) - pingColW;
+                float hdrY = dpf(static_cast<float>(COL_HEADER_TOP_BASE));
+
+                g.DrawString(L"DNS-сервер", -1, m_gpSmallRegular.get(),
+                    Gdiplus::PointF(textLeft, hdrY), &textMutBr);
+                g.DrawString(L"Отклик", -1, m_gpSmallRegular.get(),
+                    Gdiplus::RectF(pingColX, hdrY, pingColW, dpf(16.0f)), &fmtRight, &textMutBr);
+                g.DrawString(L"История", -1, m_gpSmallRegular.get(),
+                    Gdiplus::RectF(traceX, hdrY, traceW, dpf(16.0f)), &fmtRight, &textMutBr);
+            }
             }
         }
 
@@ -2025,9 +2100,7 @@ LRESULT BenchmarkDialog::handle_message(HWND hWnd, UINT uMsg, WPARAM wParam, LPA
     }
 
     case WM_APP_BENCHMARK_PING_UPDATE: {
-        RECT rcClient = {};
-        GetClientRect(hWnd, &rcClient);
-        RECT rcVerdict = { dp(20), dp(148), rcClient.right - dp(20), dp(216) };
+        RECT rcVerdict = get_verdict_invalidate_rect();
         InvalidateRect(hWnd, &rcVerdict, FALSE);
         if (m_hListWnd && IsWindow(m_hListWnd)) {
             InvalidateRect(m_hListWnd, nullptr, FALSE);
@@ -2160,7 +2233,7 @@ LRESULT BenchmarkDialog::handle_message(HWND hWnd, UINT uMsg, WPARAM wParam, LPA
 
     case WM_CTLCOLORSTATIC: {
         HDC hdc = reinterpret_cast<HDC>(wParam);
-        auto pal = GetPalette(m_isDarkMode);
+        auto pal = GetPalette(m_isDarkMode, m_uiStyle);
         SetTextColor(hdc, pal.textPrimary);
         SetBkMode(hdc, TRANSPARENT);
         return reinterpret_cast<INT_PTR>(m_hbrBg);
@@ -2168,11 +2241,12 @@ LRESULT BenchmarkDialog::handle_message(HWND hWnd, UINT uMsg, WPARAM wParam, LPA
 
     case WM_CTLCOLOREDIT: {
         HDC hdc = reinterpret_cast<HDC>(wParam);
-        auto pal = GetPalette(m_isDarkMode);
+        auto pal = GetPalette(m_isDarkMode, m_uiStyle);
+        COLORREF inputBg = (m_uiStyle == UiStyle::LiquidGlass) ? pal.surfaceRaised : pal.bgDeep;
         SetBkMode(hdc, OPAQUE);
         SetTextColor(hdc, pal.textPrimary);
-        SetBkColor(hdc, pal.bg);
-        return reinterpret_cast<INT_PTR>(m_hbrBg);
+        SetBkColor(hdc, inputBg);
+        return reinterpret_cast<INT_PTR>(m_hbrInput);
     }
 
     case WM_CLOSE: {
@@ -2210,6 +2284,16 @@ LRESULT CALLBACK BenchmarkDialog::list_proc_thunk(HWND hWnd, UINT uMsg, WPARAM w
 
 LRESULT BenchmarkDialog::handle_list_message(HWND hWnd, UINT uMsg, WPARAM wParam, LPARAM lParam) {
     switch (uMsg) {
+    case WM_SETFOCUS:
+        m_listFocused = true;
+        InvalidateRect(hWnd, nullptr, FALSE);
+        return 0;
+
+    case WM_KILLFOCUS:
+        m_listFocused = false;
+        InvalidateRect(hWnd, nullptr, FALSE);
+        return 0;
+
     case WM_GETDLGCODE:
         return DLGC_WANTARROWS;
 
@@ -2237,17 +2321,28 @@ LRESULT BenchmarkDialog::handle_list_message(HWND hWnd, UINT uMsg, WPARAM wParam
         }
         HGDIOBJ oldBmp = SelectObject(hdcMem, hbmMem);
 
-        auto pal = GetPalette(m_isDarkMode);
-
-        HBRUSH hbrBg = CreateSolidBrush(pal.bg);
-        FillRect(hdcMem, &rc, hbrBg);
-        DeleteObject(hbrBg);
+        auto pal = GetPalette(m_isDarkMode, m_uiStyle);
 
         {
             Gdiplus::Graphics g(hdcMem);
             g.SetSmoothingMode(Gdiplus::SmoothingModeAntiAlias);
             g.SetPixelOffsetMode(Gdiplus::PixelOffsetModeHalf);
             g.SetTextRenderingHint(Gdiplus::TextRenderingHintClearTypeGridFit);
+
+            RECT rcParent{};
+            if (m_uiStyle == UiStyle::LiquidGlass && m_hWnd && IsWindow(m_hWnd) && GetClientRect(m_hWnd, &rcParent)) {
+                RECT rcListInParent = rc;
+                MapWindowPoints(hWnd, m_hWnd, reinterpret_cast<POINT*>(&rcListInParent), 2);
+                RECT rcCanvas{
+                    rcParent.left - rcListInParent.left,
+                    rcParent.top - rcListInParent.top,
+                    rcParent.right - rcListInParent.left,
+                    rcParent.bottom - rcListInParent.top
+                };
+                PaintWindowCanvas(g, rcCanvas, pal, m_isDarkMode, m_uiStyle);
+            } else {
+                PaintWindowCanvas(g, rc, pal, m_isDarkMode, m_uiStyle);
+            }
 
             std::lock_guard<std::mutex> lock(m_itemsMutex);
             int rowHeight = get_row_height();
@@ -2258,10 +2353,21 @@ LRESULT BenchmarkDialog::handle_list_message(HWND hWnd, UINT uMsg, WPARAM wParam
             int maxScroll = needScroll ? (totalContentHeight - h) : 0;
             m_scrollOffset = std::clamp(m_scrollOffset, 0, maxScroll);
 
-            int scrollBarW = dp(7);
-            int scrollBarMarginRight = dp(4);
-            int scrollReserve = dp(17);
+            int scrollBarW = dp(UiMetrics::SCROLL_THUMB);
+            int scrollBarMarginRight = dp(UiMetrics::SPACE_4);
+            int scrollReserve = dp(UiMetrics::SCROLL_RESERVE);
             int itemW = needScroll ? std::max(dp(180), w - scrollReserve) : w;
+
+            if (totalItems == 0) {
+                Gdiplus::SolidBrush emptyBr(ToGdip(pal.textMuted));
+                Gdiplus::StringFormat fmtCenter;
+                fmtCenter.SetAlignment(Gdiplus::StringAlignmentCenter);
+                fmtCenter.SetLineAlignment(Gdiplus::StringAlignmentCenter);
+                if (m_gpBodyRegular) {
+                    g.DrawString(L"Нет подходящих DNS-серверов для выбранного фильтра", -1, m_gpBodyRegular.get(),
+                        Gdiplus::RectF(0.0f, 0.0f, static_cast<float>(w), static_cast<float>(h)), &fmtCenter, &emptyBr);
+                }
+            }
 
             for (int i = 0; i < totalItems; ++i) {
                 int y = i * rowStep - m_scrollOffset;
@@ -2274,12 +2380,13 @@ LRESULT BenchmarkDialog::handle_list_message(HWND hWnd, UINT uMsg, WPARAM wParam
 
             if (needScroll) {
                 float sbX = static_cast<float>(w - scrollBarMarginRight - scrollBarW);
-                float sbY = dpf(4.0f);
-                float sbH = std::max(dpf(20.0f), static_cast<float>(h) - dpf(8.0f));
+                float sbY = dpf(static_cast<float>(UiMetrics::SPACE_4));
+                float sbH = std::max(dpf(20.0f), static_cast<float>(h) - dpf(static_cast<float>(UiMetrics::SPACE_8)));
+                float sbRadius = dpf(UiMetrics::RADIUS_SCROLL);
 
-                Gdiplus::SolidBrush trackBr(m_isDarkMode ? Gdiplus::Color(25, 255, 255, 255) : Gdiplus::Color(20, 0, 0, 0));
+                Gdiplus::SolidBrush trackBr(ToGdip(pal.textPrimary, 14));
                 Gdiplus::GraphicsPath trackPath;
-                AddRoundedRect(trackPath, Gdiplus::RectF(sbX, sbY, static_cast<float>(scrollBarW), sbH), dpf(3.5f));
+                AddRoundedRect(trackPath, Gdiplus::RectF(sbX, sbY, static_cast<float>(scrollBarW), sbH), sbRadius);
                 g.FillPath(&trackBr, &trackPath);
 
                 float thumbH = std::min(sbH, std::max(dpf(32.0f), (static_cast<float>(h) / static_cast<float>(totalContentHeight)) * sbH));
@@ -2287,19 +2394,17 @@ LRESULT BenchmarkDialog::handle_list_message(HWND hWnd, UINT uMsg, WPARAM wParam
                 float thumbY = sbY + scrollRatio * (sbH - thumbH);
 
                 Gdiplus::Color thumbColor;
-                if (m_isDarkMode) {
-                    if (m_isDraggingScroll) thumbColor = Gdiplus::Color(255, 120, 140, 175);
-                    else if (m_scrollThumbHovered) thumbColor = Gdiplus::Color(255, 95, 110, 135);
-                    else thumbColor = Gdiplus::Color(255, 65, 75, 95);
+                if (m_isDraggingScroll) {
+                    thumbColor = ToGdip(pal.textSecondary, 180);
+                } else if (m_scrollThumbHovered) {
+                    thumbColor = ToGdip(pal.textMuted, 170);
                 } else {
-                    if (m_isDraggingScroll) thumbColor = Gdiplus::Color(255, 130, 150, 180);
-                    else if (m_scrollThumbHovered) thumbColor = Gdiplus::Color(255, 160, 175, 195);
-                    else thumbColor = Gdiplus::Color(255, 200, 210, 222);
+                    thumbColor = ToGdip(pal.textMuted, 100);
                 }
 
                 Gdiplus::SolidBrush thumbBr(thumbColor);
                 Gdiplus::GraphicsPath thumbPath;
-                AddRoundedRect(thumbPath, Gdiplus::RectF(sbX, thumbY, static_cast<float>(scrollBarW), thumbH), dpf(3.5f));
+                AddRoundedRect(thumbPath, Gdiplus::RectF(sbX, thumbY, static_cast<float>(scrollBarW), thumbH), sbRadius);
                 g.FillPath(&thumbBr, &thumbPath);
             }
         }
@@ -2329,7 +2434,7 @@ LRESULT BenchmarkDialog::handle_list_message(HWND hWnd, UINT uMsg, WPARAM wParam
         int totalContentHeight = totalItems * rowStep;
         bool needScroll = totalContentHeight > h;
         int maxScroll = needScroll ? (totalContentHeight - h) : 0;
-        int scrollReserve = dp(17);
+        int scrollReserve = dp(UiMetrics::SCROLL_RESERVE);
 
         if (m_isDraggingScroll) {
             if (needScroll) {
@@ -2408,7 +2513,7 @@ LRESULT BenchmarkDialog::handle_list_message(HWND hWnd, UINT uMsg, WPARAM wParam
         int h = rc.bottom - rc.top;
 
         int rowStep = std::max(1, get_row_step());
-        int scrollReserve = dp(17);
+        int scrollReserve = dp(UiMetrics::SCROLL_RESERVE);
         bool startDrag = false;
         bool changed = false;
 
@@ -2478,7 +2583,7 @@ LRESULT BenchmarkDialog::handle_list_message(HWND hWnd, UINT uMsg, WPARAM wParam
         int w = rc.right - rc.left;
         int h = rc.bottom - rc.top;
         int rowStep = std::max(1, get_row_step());
-        int scrollReserve = dp(17);
+        int scrollReserve = dp(UiMetrics::SCROLL_RESERVE);
 
         bool applied = false;
         {
@@ -2598,10 +2703,14 @@ LRESULT BenchmarkDialog::handle_list_message(HWND hWnd, UINT uMsg, WPARAM wParam
             totalItems = static_cast<int>(m_filteredIndices.size());
         }
         bool needScroll = (totalItems * get_row_step()) > (rc.bottom - rc.top);
-        if (needScroll && pt.x >= (rc.right - rc.left - dp(17))) {
+        if (needScroll && pt.x >= (rc.right - rc.left - dp(UiMetrics::SCROLL_RESERVE))) {
             SetCursor(LoadCursorW(nullptr, IDC_ARROW));
         } else {
-            SetCursor(LoadCursorW(nullptr, IDC_HAND));
+            int contentY = pt.y + m_scrollOffset;
+            int idx = (contentY >= 0) ? (contentY / std::max(1, get_row_step())) : -1;
+            int rowOffset = (contentY >= 0) ? (contentY % std::max(1, get_row_step())) : 0;
+            bool overRow = (idx >= 0 && idx < totalItems && rowOffset < get_row_height());
+            SetCursor(LoadCursorW(nullptr, overRow ? IDC_HAND : IDC_ARROW));
         }
         return TRUE;
     }

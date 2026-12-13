@@ -32,13 +32,99 @@ namespace {
 
     constexpr int DIALOG_CLIENT_WIDTH  = 920;
     constexpr int DIALOG_CLIENT_HEIGHT = 720;
+    constexpr int MIN_CLIENT_WIDTH     = 760;
+    constexpr int MIN_CLIENT_HEIGHT    = 560;
 
-    constexpr int CARD_ROW_GAP_BASE = 10;
+    constexpr int HEADER_TOP_Y         = 20;
+    constexpr int HEADER_SUB_Y         = 48;
+    constexpr int SEARCH_BOX_Y         = 84;
+    constexpr int SEARCH_BOX_H         = quickdns::UiMetrics::ROW_DEFAULT;
+    constexpr int STATUS_TEXT_Y        = 128;
+    constexpr int LIST_TOP_Y           = 156;
+    constexpr int FOOTER_GAP_ABOVE     = quickdns::UiMetrics::GROUP_GAP;
+    constexpr int FOOTER_BOTTOM_MARGIN = quickdns::UiMetrics::SPACE_20;
+    constexpr int FOOTER_BTN_H         = quickdns::UiMetrics::ROW_DEFAULT;
+
+    constexpr int CARD_ROW_GAP_BASE    = quickdns::UiMetrics::SPACE_12;
+    constexpr int SCROLL_MARGIN_RIGHT  = quickdns::UiMetrics::SPACE_4;
 
     constexpr UINT WM_APP_SMARTDNS_VERIFY_DONE     = WM_APP + 55;
     constexpr UINT WM_APP_SMARTDNS_VERIFY_PROGRESS = WM_APP + 56;
 
-    constexpr const wchar_t* WEBSITE_PILL_LABEL = L"Сайт провайдера \u2197";
+    constexpr const wchar_t* WEBSITE_LINK_LABEL = L"Сайт";
+
+    std::wstring normalize_ms_units(std::wstring text) {
+        size_t pos = 0;
+        while ((pos = text.find(L" ms", pos)) != std::wstring::npos) {
+            text.replace(pos, 3, L" мс");
+            pos += 3;
+        }
+        return text;
+    }
+
+    std::wstring format_server_count(size_t count) {
+        size_t mod100 = count % 100;
+        size_t mod10 = count % 10;
+        if (mod100 >= 11 && mod100 <= 14) {
+            return std::to_wstring(count) + L" серверов";
+        }
+        if (mod10 == 1) {
+            return std::to_wstring(count) + L" сервер";
+        }
+        if (mod10 >= 2 && mod10 <= 4) {
+            return std::to_wstring(count) + L" сервера";
+        }
+        return std::to_wstring(count) + L" серверов";
+    }
+
+    void draw_search_icon(Gdiplus::Graphics& g, float x, float y, float size, Gdiplus::Color color, float strokePx) {
+        Gdiplus::Pen pen(color, strokePx);
+        pen.SetStartCap(Gdiplus::LineCapRound);
+        pen.SetEndCap(Gdiplus::LineCapRound);
+        pen.SetLineJoin(Gdiplus::LineJoinRound);
+
+        float circleDia = size * 0.60f;
+        float circleOff = size * 0.12f;
+        g.DrawEllipse(&pen, x + circleOff, y + circleOff, circleDia, circleDia);
+
+        float handleStart = circleOff + circleDia * 0.85f;
+        float handleEnd = size * 0.88f;
+        g.DrawLine(&pen, x + handleStart, y + handleStart, x + handleEnd, y + handleEnd);
+    }
+
+    void draw_external_arrow_icon(Gdiplus::Graphics& g, float x, float y, float size, Gdiplus::Color color, float strokePx) {
+        Gdiplus::Pen pen(color, strokePx);
+        pen.SetStartCap(Gdiplus::LineCapRound);
+        pen.SetEndCap(Gdiplus::LineCapRound);
+        pen.SetLineJoin(Gdiplus::LineJoinRound);
+
+        float x1 = x + size * 0.20f;
+        float y1 = y + size * 0.80f;
+        float x2 = x + size * 0.80f;
+        float y2 = y + size * 0.20f;
+        g.DrawLine(&pen, x1, y1, x2, y2);
+
+        Gdiplus::PointF head[3] = {
+            { x + size * 0.35f, y2 },
+            { x2, y2 },
+            { x2, y + size * 0.65f }
+        };
+        g.DrawLines(&pen, head, 3);
+    }
+
+    void draw_chevron_down_icon(Gdiplus::Graphics& g, float x, float y, float width, float height, Gdiplus::Color color, float strokePx) {
+        Gdiplus::Pen pen(color, strokePx);
+        pen.SetStartCap(Gdiplus::LineCapRound);
+        pen.SetEndCap(Gdiplus::LineCapRound);
+        pen.SetLineJoin(Gdiplus::LineJoinRound);
+
+        Gdiplus::PointF pts[3] = {
+            { x, y },
+            { x + width * 0.5f, y + height },
+            { x + width, y }
+        };
+        g.DrawLines(&pen, pts, 3);
+    }
 
     UINT query_window_dpi(HWND hWnd) {
         using GetDpiForWindowFn = UINT(WINAPI*)(HWND);
@@ -150,14 +236,14 @@ namespace {
                 tme.dwFlags = TME_LEAVE;
                 tme.hwndTrack = hWnd;
                 TrackMouseEvent(&tme);
-                SetTimer(hWnd, 4001, 16, nullptr);
+                SetTimer(hWnd, 4001, quickdns::UiMetrics::ANIM_TICK_MS, nullptr);
             }
             break;
         }
         case WM_MOUSELEAVE: {
             anim->isTracking = false;
             anim->targetHover = 0.0f;
-            SetTimer(hWnd, 4001, 16, nullptr);
+            SetTimer(hWnd, 4001, quickdns::UiMetrics::ANIM_TICK_MS, nullptr);
             break;
         }
         case WM_LBUTTONDOWN: {
@@ -176,12 +262,9 @@ namespace {
         }
         case WM_TIMER: {
             if (wParam == 4001) {
-                float diff = anim->targetHover - anim->hover;
-                if (std::abs(diff) < 0.02f) {
-                    anim->hover = anim->targetHover;
+                anim->hover = quickdns::EaseOutStep(anim->hover, anim->targetHover);
+                if (anim->hover == anim->targetHover) {
                     KillTimer(hWnd, 4001);
-                } else {
-                    anim->hover += diff * 0.28f;
                 }
                 InvalidateRect(hWnd, nullptr, FALSE);
                 return 0;
@@ -217,9 +300,10 @@ std::optional<std::string> SmartDnsDialog::show(
     const std::vector<DnsProfile>& profiles,
     const std::string& currentActiveId,
     bool isDarkMode,
+    UiStyle uiStyle,
     ConfigManager* pConfig)
 {
-    SmartDnsDialog dlg(hParent, hInstance, profiles, currentActiveId, isDarkMode, pConfig);
+    SmartDnsDialog dlg(hParent, hInstance, profiles, currentActiveId, isDarkMode, uiStyle, pConfig);
     if (!dlg.create_dialog_window()) {
         return std::nullopt;
     }
@@ -271,17 +355,20 @@ SmartDnsDialog::SmartDnsDialog(
     const std::vector<DnsProfile>& profiles,
     const std::string& currentActiveId,
     bool isDarkMode,
+    UiStyle uiStyle,
     ConfigManager* pConfig)
     : m_hParent(hParent)
     , m_hInstance(hInstance)
     , m_pConfig(pConfig)
     , m_isDarkMode(isDarkMode)
+    , m_uiStyle(uiStyle)
     , m_currentActiveId(currentActiveId)
 {
     m_dpi = query_window_dpi(m_hParent);
-    auto pal = GetPalette(m_isDarkMode);
+    auto pal = GetPalette(m_isDarkMode, m_uiStyle);
     m_hbrBg = CreateSolidBrush(pal.bg);
     m_hbrCard = CreateSolidBrush(pal.cardBg);
+    m_hbrInput = CreateSolidBrush(pal.btnUtilBg);
 
     setup_fonts();
     populate_smartdns_data(profiles);
@@ -290,28 +377,19 @@ SmartDnsDialog::SmartDnsDialog(
 SmartDnsDialog::~SmartDnsDialog() {
     stop_verify_worker();
 
-    m_gpCardLink.reset();
-    m_gpCardTag.reset();
-    m_gpCardCatHeader.reset();
-    m_gpCardSub.reset();
-    m_gpCardBadge.reset();
+    m_gpMonoSmall.reset();
+    m_gpMono.reset();
+    m_gpSmall.reset();
     m_gpCardTitle.reset();
-    m_gpHeaderStatus.reset();
-    m_gpHeaderLbl.reset();
-    m_gpHeaderSub.reset();
-    m_gpHeaderTitle.reset();
-    m_gpDisplayFamily.reset();
-    m_gpFontFamily.reset();
+    m_gpBody.reset();
+    m_gpTitle.reset();
 
     if (m_hFontRegular) DeleteObject(m_hFontRegular);
-    if (m_hFontBold) DeleteObject(m_hFontBold);
-    if (m_hFontHeader) DeleteObject(m_hFontHeader);
-    if (m_hFontMonospace) DeleteObject(m_hFontMonospace);
-    if (m_hFontSmall) DeleteObject(m_hFontSmall);
-    if (m_hFontSmallBold) DeleteObject(m_hFontSmallBold);
+    if (m_hFontSemibold) DeleteObject(m_hFontSemibold);
 
     if (m_hbrBg) DeleteObject(m_hbrBg);
     if (m_hbrCard) DeleteObject(m_hbrCard);
+    if (m_hbrInput) DeleteObject(m_hbrInput);
 
     UnregisterClassW(DIALOG_CLASS_NAME, m_hInstance);
     UnregisterClassW(LIST_CLASS_NAME, m_hInstance);
@@ -336,13 +414,13 @@ void SmartDnsDialog::populate_smartdns_data(const std::vector<DnsProfile>& profi
         e.secondary_ipv4 = L"193.233.112.88";
         e.doh_template = L"https://dns.geohide.ru/dns-query";
         e.location = L"Россия / Anycast";
-        e.description = L"Российский SmartDNS для обхода географических ограничений нейросетей и веб-сервисов.";
+        e.description = L"Российский SmartDNS для обхода географических ограничений нейросетей и веб-сервисов";
         e.categories = {
             { L"Нейросети и AI", { L"ChatGPT", L"Claude", L"Gemini", L"Grok", L"Groq", L"Cursor AI", L"DeepL", L"ElevenLabs", L"Trae.ai", L"Windsurf", L"Coze", L"Perplexity" } },
-            { L"Медиа и Стриминг", { L"Spotify", L"Netflix", L"Deezer", L"SoundCloud", L"Tidal", L"BBC iPlayer" } },
+            { L"Медиа и стриминг", { L"Spotify", L"Netflix", L"Deezer", L"SoundCloud", L"Tidal", L"BBC iPlayer" } },
             { L"Работа и ПО", { L"Notion", L"Canva", L"Autodesk", L"JetBrains", L"Docker Hub", L"Figma", L"Atlassian", L"Miro" } },
-            { L"IT и Вендоры", { L"Microsoft (Copilot, Xbox)", L"Intel", L"AMD", L"Nvidia", L"Dell", L"ASUS", L"Epic Games" } },
-            { L"Соцсети и Сайты", { L"Discord", L"LinkedIn", L"Medium", L"Badoo", L"Tinder", L"RuTracker" } }
+            { L"IT и вендоры", { L"Microsoft (Copilot, Xbox)", L"Intel", L"AMD", L"Nvidia", L"Dell", L"ASUS", L"Epic Games" } },
+            { L"Соцсети и сайты", { L"Discord", L"LinkedIn", L"Medium", L"Badoo", L"Tinder", L"RuTracker" } }
         };
         e.is_active = (e.profile_id == m_currentActiveId);
         m_allEntries.push_back(std::move(e));
@@ -358,12 +436,12 @@ void SmartDnsDialog::populate_smartdns_data(const std::vector<DnsProfile>& profi
         e.secondary_ipv4 = L"212.109.195.93";
         e.doh_template = L"https://dns.comss.one/dns-query";
         e.location = L"Россия / Нидерланды";
-        e.description = L"Популярный SmartDNS от портала Comss с защитой от рекламы, трекеров и разблокировкой зарубежных сайтов.";
+        e.description = L"Популярный SmartDNS от портала Comss с защитой от рекламы, трекеров и разблокировкой зарубежных сайтов";
         e.categories = {
             { L"Нейросети и AI", { L"ChatGPT", L"Microsoft Copilot", L"Claude AI", L"Perplexity", L"Midjourney" } },
-            { L"Медиа и Музыка", { L"Spotify", L"Deezer", L"YouTube Music", L"Tidal" } },
-            { L"Соцсети и Связь", { L"Instagram", L"X (Twitter)", L"Facebook", L"LinkedIn", L"Discord" } },
-            { L"Работа и Инструменты", { L"Canva", L"Notion", L"Adobe Creative Cloud", L"Intel", L"AMD", L"Dell", L"ASUS", L"AdGuard" } },
+            { L"Медиа и музыка", { L"Spotify", L"Deezer", L"YouTube Music", L"Tidal" } },
+            { L"Соцсети и связь", { L"Instagram", L"X (Twitter)", L"Facebook", L"LinkedIn", L"Discord" } },
+            { L"Работа и инструменты", { L"Canva", L"Notion", L"Adobe Creative Cloud", L"Intel", L"AMD", L"Dell", L"ASUS", L"AdGuard" } },
             { L"Безопасность", { L"Антиреклама (AdBlock)", L"Антитрекинг", L"Блокировка фишинга" } }
         };
         e.is_active = (e.profile_id == m_currentActiveId);
@@ -380,11 +458,11 @@ void SmartDnsDialog::populate_smartdns_data(const std::vector<DnsProfile>& profi
         e.secondary_ipv4 = L"";
         e.doh_template = L"https://dns.zapret.moe/dns-query";
         e.location = L"Нидерланды (Zapret)";
-        e.description = L"Независимый DNS от создателей проекта Zapret для прямого доступа к заблокированным сервисам и нейросетям.";
+        e.description = L"Независимый DNS от создателей проекта Zapret для прямого доступа к заблокированным сервисам и нейросетям";
         e.categories = {
-            { L"Связь и Медиа", { L"Discord", L"YouTube", L"Twitch", L"X (Twitter)", L"Instagram", L"Facebook", L"Reddit" } },
+            { L"Связь и медиа", { L"Discord", L"YouTube", L"Twitch", L"X (Twitter)", L"Instagram", L"Facebook", L"Reddit" } },
             { L"Нейросети и AI", { L"ChatGPT", L"OpenAI API", L"Anthropic Claude" } },
-            { L"Ресурсы и Трекеры", { L"RuTracker", L"NoName Club", L"Зарубежные библиотеки", L"Независимые СМИ" } }
+            { L"Ресурсы и трекеры", { L"RuTracker", L"NoName Club", L"Зарубежные библиотеки", L"Независимые СМИ" } }
         };
         e.is_active = (e.profile_id == m_currentActiveId);
         m_allEntries.push_back(std::move(e));
@@ -400,10 +478,10 @@ void SmartDnsDialog::populate_smartdns_data(const std::vector<DnsProfile>& profi
         e.secondary_ipv4 = L"143.20.64.55";
         e.doh_template = L"https://dns.bezmezhau.com/dns-query";
         e.location = L"Финляндия / Германия";
-        e.description = L"Свободный независимый SmartDNS без цензуры со встроенной фильтрацией баннеров и рекламы.";
+        e.description = L"Свободный независимый SmartDNS без цензуры со встроенной фильтрацией баннеров и рекламы";
         e.categories = {
             { L"Нейросети и AI", { L"ChatGPT", L"Anthropic Claude", L"Microsoft Copilot" } },
-            { L"Медиа и Соцсети", { L"YouTube", L"Discord", L"Spotify", L"X (Twitter)", L"Instagram", L"Reddit", L"TikTok", L"Twitch", L"Netflix" } },
+            { L"Медиа и соцсети", { L"YouTube", L"Discord", L"Spotify", L"X (Twitter)", L"Instagram", L"Reddit", L"TikTok", L"Twitch", L"Netflix" } },
             { L"Защита", { L"Блокировка рекламы", L"Защита от слежки и трекеров" } }
         };
         e.is_active = (e.profile_id == m_currentActiveId);
@@ -420,10 +498,10 @@ void SmartDnsDialog::populate_smartdns_data(const std::vector<DnsProfile>& profi
         e.secondary_ipv4 = L"31.58.216.201";
         e.doh_template = L"https://sync.bezmezhau.com/dns-query";
         e.location = L"РФ / Европа";
-        e.description = L"Выделенный сервер Без межаў для пользователей из России (sync.bezmezhau.com).";
+        e.description = L"Выделенный сервер Без межаў для пользователей из России (sync.bezmezhau.com)";
         e.categories = {
             { L"Нейросети и AI", { L"ChatGPT", L"Anthropic Claude", L"Microsoft Copilot" } },
-            { L"Медиа и Соцсети", { L"YouTube", L"Discord", L"Spotify", L"X (Twitter)", L"Instagram", L"Reddit", L"TikTok", L"Twitch", L"Netflix" } },
+            { L"Медиа и соцсети", { L"YouTube", L"Discord", L"Spotify", L"X (Twitter)", L"Instagram", L"Reddit", L"TikTok", L"Twitch", L"Netflix" } },
             { L"Защита", { L"Блокировка рекламы", L"Защита от слежки и трекеров" } }
         };
         e.is_active = (e.profile_id == m_currentActiveId);
@@ -440,10 +518,10 @@ void SmartDnsDialog::populate_smartdns_data(const std::vector<DnsProfile>& profi
         e.secondary_ipv4 = L"164.5.224.81";
         e.doh_template = L"https://dns.malw.link/dns-query";
         e.location = L"Германия / Нидерланды";
-        e.description = L"DNS-сервер с открытой политикой фильтрации, разблокировкой ресурсов и антифишингом.";
+        e.description = L"DNS-сервер с открытой политикой фильтрации, разблокировкой ресурсов и антифишингом";
         e.categories = {
             { L"Нейросети и AI", { L"ChatGPT", L"Google Gemini", L"Anthropic Claude" } },
-            { L"Медиа и Соцсети", { L"Spotify", L"Discord", L"Instagram", L"Facebook", L"X (Twitter)", L"TikTok", L"Reddit", L"Twitch" } },
+            { L"Медиа и соцсети", { L"Spotify", L"Discord", L"Instagram", L"Facebook", L"X (Twitter)", L"TikTok", L"Reddit", L"Twitch" } },
             { L"Инструменты", { L"Notion", L"Canva", L"RuTracker", L"Торрент-трекеры" } },
             { L"Защита", { L"AdBlock", L"Антифишинг", L"Приватность" } }
         };
@@ -461,10 +539,10 @@ void SmartDnsDialog::populate_smartdns_data(const std::vector<DnsProfile>& profi
         e.secondary_ipv4 = L"5.175.161.3";
         e.doh_template = L"https://eu.geohide.ru/dns-query";
         e.location = L"Нидерланды / Германия";
-        e.description = L"Европейские ноды GeoHide для разблокировки ChatGPT, Claude, Gemini, Spotify, Canva и Notion.";
+        e.description = L"Европейские ноды GeoHide для разблокировки ChatGPT, Claude, Gemini, Spotify, Canva и Notion";
         e.categories = {
             { L"Нейросети и AI", { L"ChatGPT", L"Claude", L"Gemini", L"Grok", L"Cursor AI", L"DeepL" } },
-            { L"Медиа и Стриминг", { L"Spotify", L"Netflix", L"Deezer", L"SoundCloud", L"Tidal" } },
+            { L"Медиа и стриминг", { L"Spotify", L"Netflix", L"Deezer", L"SoundCloud", L"Tidal" } },
             { L"Работа и ПО", { L"Notion", L"Canva", L"Autodesk", L"JetBrains", L"Docker Hub" } }
         };
         e.is_active = (e.profile_id == m_currentActiveId);
@@ -481,10 +559,10 @@ void SmartDnsDialog::populate_smartdns_data(const std::vector<DnsProfile>& profi
         e.secondary_ipv4 = L"192.3.233.253";
         e.doh_template = L"https://us.geohide.ru/dns-query";
         e.location = L"США / Северная Америка";
-        e.description = L"Североамериканские ноды GeoHide для доступа к сервисам США, ChatGPT, Claude и американским медиа.";
+        e.description = L"Североамериканские ноды GeoHide для доступа к сервисам США, ChatGPT, Claude и американским медиа";
         e.categories = {
             { L"Нейросети и AI", { L"ChatGPT", L"Claude", L"Gemini", L"Copilot", L"Grok", L"Perplexity" } },
-            { L"Медиа и Стриминг", { L"Netflix US", L"Hulu", L"HBO Max", L"Spotify", L"YouTube" } },
+            { L"Медиа и стриминг", { L"Netflix US", L"Hulu", L"HBO Max", L"Spotify", L"YouTube" } },
             { L"Работа и ПО", { L"Notion", L"Canva", L"Figma", L"Docker Hub" } }
         };
         e.is_active = (e.profile_id == m_currentActiveId);
@@ -501,10 +579,10 @@ void SmartDnsDialog::populate_smartdns_data(const std::vector<DnsProfile>& profi
         e.secondary_ipv4 = L"185.139.69.24";
         e.doh_template = L"https://dns.astracat.ru/dns-query";
         e.location = L"Россия / Европа";
-        e.description = L"Быстрый SmartDNS для обхода блокировок нейросетей, Discord, голосовых каналов и YouTube.";
+        e.description = L"Быстрый SmartDNS для обхода блокировок нейросетей, Discord, голосовых каналов и YouTube";
         e.categories = {
             { L"Нейросети и AI", { L"ChatGPT", L"Claude", L"Gemini", L"Perplexity" } },
-            { L"Медиа и Соцсети", { L"Discord", L"YouTube", L"Spotify", L"Twitter/X", L"Instagram" } },
+            { L"Медиа и соцсети", { L"Discord", L"YouTube", L"Spotify", L"Twitter/X", L"Instagram" } },
             { L"Сервисы", { L"Notion", L"Twitch", L"Reddit", L"RuTracker" } }
         };
         e.is_active = (e.profile_id == m_currentActiveId);
@@ -521,9 +599,9 @@ void SmartDnsDialog::populate_smartdns_data(const std::vector<DnsProfile>& profi
         e.secondary_ipv4 = L"103.27.157.100";
         e.doh_template = L"https://dns.mafioznik.xyz/dns-query";
         e.location = L"Сингапур / Anycast";
-        e.description = L"Популярный комьюнити SmartDNS для разблокировки Discord, YouTube, Steam и нейросетей.";
+        e.description = L"Популярный комьюнити SmartDNS для разблокировки Discord, YouTube, Steam и нейросетей";
         e.categories = {
-            { L"Игры и Связь", { L"Discord (войс и медиа)", L"Steam Community", L"Twitch" } },
+            { L"Игры и связь", { L"Discord (войс и медиа)", L"Steam Community", L"Twitch" } },
             { L"Нейросети и AI", { L"ChatGPT", L"Claude", L"Microsoft Copilot" } },
             { L"Медиа", { L"YouTube", L"Spotify", L"Instagram", L"Twitter/X" } }
         };
@@ -541,10 +619,10 @@ void SmartDnsDialog::populate_smartdns_data(const std::vector<DnsProfile>& profi
         e.secondary_ipv4 = L"185.51.200.2";
         e.doh_template = L"https://free.shecan.ir/dns-query";
         e.location = L"Anycast / Ближний Восток";
-        e.description = L"Специализированный антисанкционный SmartDNS для разблокировки IT-сервисов, вендоров и репозиториев.";
+        e.description = L"Специализированный антисанкционный SmartDNS для разблокировки IT-сервисов, вендоров и репозиториев";
         e.categories = {
-            { L"IT и Разработка", { L"Docker Hub", L"Android Developers", L"Gradle", L"Oracle", L"GitLab" } },
-            { L"Вендоры и Драйверы", { L"NVIDIA", L"AMD", L"Intel", L"Dell", L"VMware" } },
+            { L"IT и разработка", { L"Docker Hub", L"Android Developers", L"Gradle", L"Oracle", L"GitLab" } },
+            { L"Вендоры и драйверы", { L"NVIDIA", L"AMD", L"Intel", L"Dell", L"VMware" } },
             { L"Сервисы", { L"Google Services", L"Spotify", L"Adobe" } }
         };
         e.is_active = (e.profile_id == m_currentActiveId);
@@ -561,9 +639,9 @@ void SmartDnsDialog::populate_smartdns_data(const std::vector<DnsProfile>& profi
         e.secondary_ipv4 = L"76.76.10.0";
         e.doh_template = L"https://freedns.controld.com/p0";
         e.location = L"Глобальный Anycast (100+ локаций)";
-        e.description = L"Продвинутый Anycast SmartDNS от Windscribe со сверхнизким пингом, фильтрацией трекеров и разблокировкой.";
+        e.description = L"Глобальный Anycast SmartDNS от Windscribe с фильтрацией рекламы, трекеров и разблокировкой сервисов";
         e.categories = {
-            { L"Приватность и Защита", { L"Блокировка рекламы", L"Антитрекинг", L"Защита от вредоносных доменов" } },
+            { L"Приватность и защита", { L"Блокировка рекламы", L"Антитрекинг", L"Защита от вредоносных доменов" } },
             { L"Нейросети и AI", { L"ChatGPT", L"Claude", L"Gemini", L"Copilot" } },
             { L"Медиа", { L"YouTube", L"Twitch", L"Reddit", L"Discord" } }
         };
@@ -581,7 +659,7 @@ void SmartDnsDialog::populate_smartdns_data(const std::vector<DnsProfile>& profi
         e.secondary_ipv4 = L"108.160.138.51";
         e.doh_template = L"https://dns.akile.ai/dns-query";
         e.location = L"Гонконг / Anycast";
-        e.description = L"SmartDNS сервис для разблокировки зарубежного стриминга и нейросетей (требуется привязка IP в консоли).";
+        e.description = L"SmartDNS сервис для разблокировки зарубежного стриминга и нейросетей (требуется привязка IP в консоли)";
         e.categories = {
             { L"Стриминг", { L"Netflix", L"Disney+", L"YouTube Premium", L"Spotify" } },
             { L"Нейросети", { L"ChatGPT", L"Claude", L"Gemini" } },
@@ -601,10 +679,10 @@ void SmartDnsDialog::populate_smartdns_data(const std::vector<DnsProfile>& profi
         e.secondary_ipv4 = L"45.151.102.219";
         e.doh_template = L"https://dns.dns-ai.ru/dns-query";
         e.location = L"Россия / Европа (только DoH)";
-        e.description = L"Шифрованный SmartDNS (только DoH/DoT, порт 53 закрыт) для нейросетей без рекламы, трекеров и телеметрии (Windows 11+).";
+        e.description = L"Шифрованный SmartDNS (только DoH/DoT, порт 53 закрыт) для нейросетей без рекламы, трекеров и телеметрии (Windows 11+)";
         e.categories = {
             { L"Нейросети и AI", { L"ChatGPT", L"OpenAI API", L"Claude", L"Gemini", L"Google AI Studio", L"Microsoft Copilot", L"Grok", L"Cursor AI" } },
-            { L"Защита и Приватность", { L"Только шифрованный DoH (HTTP/2)", L"AdBlock (600k+ фильтров)", L"Антитрекинг и защита от малвари" } }
+            { L"Защита и приватность", { L"Только шифрованный DoH (HTTP/2)", L"AdBlock (600k+ фильтров)", L"Антитрекинг и защита от малвари" } }
         };
         e.is_active = (e.profile_id == m_currentActiveId);
         m_allEntries.push_back(std::move(e));
@@ -760,11 +838,11 @@ void SmartDnsDialog::update_filtered_list() {
     recalculate_item_layouts();
     update_action_buttons_state();
 
-    m_statusText = L"Найдено SmartDNS серверов: " + std::to_wstring(m_filteredIndices.size()) + L" из " + std::to_wstring(m_allEntries.size());
-    if (!query.empty()) {
-        m_statusText += L" (по запросу: \"" + m_searchQuery + L"\")";
+    if (query.empty()) {
+        m_statusText = format_server_count(m_allEntries.size()) + L" в каталоге";
     } else {
-        m_statusText += L" \u2022 Нажмите на карточку для выбора";
+        m_statusText = L"Показано " + std::to_wstring(m_filteredIndices.size()) + L" из " +
+                       std::to_wstring(m_allEntries.size()) + L" по запросу \u00AB" + m_searchQuery + L"\u00BB";
     }
 
     if (m_hWnd && IsWindow(m_hWnd)) {
@@ -773,73 +851,43 @@ void SmartDnsDialog::update_filtered_list() {
 }
 
 void SmartDnsDialog::setup_fonts() {
-    m_gpCardLink.reset();
-    m_gpCardTag.reset();
-    m_gpCardCatHeader.reset();
-    m_gpCardSub.reset();
-    m_gpCardBadge.reset();
+    m_gpMonoSmall.reset();
+    m_gpMono.reset();
+    m_gpSmall.reset();
     m_gpCardTitle.reset();
-    m_gpHeaderStatus.reset();
-    m_gpHeaderLbl.reset();
-    m_gpHeaderSub.reset();
-    m_gpHeaderTitle.reset();
-    m_gpDisplayFamily.reset();
-    m_gpFontFamily.reset();
+    m_gpBody.reset();
+    m_gpTitle.reset();
 
     if (m_hFontRegular) { DeleteObject(m_hFontRegular); m_hFontRegular = nullptr; }
-    if (m_hFontBold) { DeleteObject(m_hFontBold); m_hFontBold = nullptr; }
-    if (m_hFontHeader) { DeleteObject(m_hFontHeader); m_hFontHeader = nullptr; }
-    if (m_hFontMonospace) { DeleteObject(m_hFontMonospace); m_hFontMonospace = nullptr; }
-    if (m_hFontSmall) { DeleteObject(m_hFontSmall); m_hFontSmall = nullptr; }
-    if (m_hFontSmallBold) { DeleteObject(m_hFontSmallBold); m_hFontSmallBold = nullptr; }
+    if (m_hFontSemibold) { DeleteObject(m_hFontSemibold); m_hFontSemibold = nullptr; }
 
-    m_gpFontFamily = std::make_unique<Gdiplus::FontFamily>(L"Segoe UI");
-    m_gpDisplayFamily = std::make_unique<Gdiplus::FontFamily>(L"Segoe UI Variable Display");
-    const Gdiplus::FontFamily* pRegular = m_gpFontFamily->IsAvailable()
-        ? m_gpFontFamily.get()
-        : Gdiplus::FontFamily::GenericSansSerif();
-    const Gdiplus::FontFamily* pDisplay = m_gpDisplayFamily->IsAvailable()
-        ? m_gpDisplayFamily.get()
-        : pRegular;
-    const wchar_t* headerFace = m_gpDisplayFamily->IsAvailable()
-        ? L"Segoe UI Variable Display"
-        : L"Segoe UI";
+    m_hFontRegular  = create_ui_hfont(dp(UiMetrics::FONT_BODY), FW_NORMAL);
+    m_hFontSemibold = create_ui_hfont(dp(UiMetrics::FONT_BODY), FW_SEMIBOLD);
 
-    m_hFontRegular = CreateFontW(-dp(14), 0, 0, 0, FW_NORMAL, FALSE, FALSE, FALSE,
-        DEFAULT_CHARSET, OUT_DEFAULT_PRECIS, CLIP_DEFAULT_PRECIS,
-        CLEARTYPE_QUALITY, DEFAULT_PITCH | FF_DONTCARE, L"Segoe UI");
+    m_gpTitle     = create_ui_semibold_font(dpf(static_cast<float>(UiMetrics::FONT_TITLE)));
+    m_gpBody      = create_ui_font(dpf(static_cast<float>(UiMetrics::FONT_BODY)));
+    m_gpCardTitle = create_ui_semibold_font(dpf(static_cast<float>(UiMetrics::FONT_BODY)));
+    m_gpSmall     = create_ui_font(dpf(static_cast<float>(UiMetrics::FONT_SMALL)));
+    m_gpMono      = create_mono_font(dpf(static_cast<float>(UiMetrics::FONT_MONO)));
+    m_gpMonoSmall = create_mono_font(dpf(static_cast<float>(UiMetrics::FONT_SMALL)));
 
-    m_hFontBold = CreateFontW(-dp(14), 0, 0, 0, FW_BOLD, FALSE, FALSE, FALSE,
-        DEFAULT_CHARSET, OUT_DEFAULT_PRECIS, CLIP_DEFAULT_PRECIS,
-        CLEARTYPE_QUALITY, DEFAULT_PITCH | FF_DONTCARE, L"Segoe UI");
-
-    m_hFontHeader = CreateFontW(-dp(18), 0, 0, 0, FW_SEMIBOLD, FALSE, FALSE, FALSE,
-        DEFAULT_CHARSET, OUT_DEFAULT_PRECIS, CLIP_DEFAULT_PRECIS,
-        CLEARTYPE_QUALITY, DEFAULT_PITCH | FF_DONTCARE, headerFace);
-
-    m_hFontMonospace = CreateFontW(-dp(13), 0, 0, 0, FW_BOLD, FALSE, FALSE, FALSE,
-        DEFAULT_CHARSET, OUT_DEFAULT_PRECIS, CLIP_DEFAULT_PRECIS,
-        CLEARTYPE_QUALITY, FIXED_PITCH | FF_MODERN, L"Consolas");
-
-    m_hFontSmall = CreateFontW(-dp(11), 0, 0, 0, FW_NORMAL, FALSE, FALSE, FALSE,
-        DEFAULT_CHARSET, OUT_DEFAULT_PRECIS, CLIP_DEFAULT_PRECIS,
-        CLEARTYPE_QUALITY, DEFAULT_PITCH | FF_DONTCARE, L"Segoe UI");
-
-    m_hFontSmallBold = CreateFontW(-dp(11), 0, 0, 0, FW_BOLD, FALSE, FALSE, FALSE,
-        DEFAULT_CHARSET, OUT_DEFAULT_PRECIS, CLIP_DEFAULT_PRECIS,
-        CLEARTYPE_QUALITY, DEFAULT_PITCH | FF_DONTCARE, L"Segoe UI");
-
-    m_gpHeaderTitle  = std::make_unique<Gdiplus::Font>(pDisplay, dpf(18.0f), Gdiplus::FontStyleBold, Gdiplus::UnitPixel);
-    m_gpHeaderSub    = std::make_unique<Gdiplus::Font>(pRegular, dpf(12.0f), Gdiplus::FontStyleRegular, Gdiplus::UnitPixel);
-    m_gpHeaderLbl    = std::make_unique<Gdiplus::Font>(pRegular, dpf(12.7f), Gdiplus::FontStyleBold, Gdiplus::UnitPixel);
-    m_gpHeaderStatus = std::make_unique<Gdiplus::Font>(pRegular, dpf(11.3f), Gdiplus::FontStyleRegular, Gdiplus::UnitPixel);
-
-    m_gpCardTitle     = std::make_unique<Gdiplus::Font>(pRegular, dpf(15.3f), Gdiplus::FontStyleBold, Gdiplus::UnitPixel);
-    m_gpCardBadge     = std::make_unique<Gdiplus::Font>(pRegular, dpf(11.3f), Gdiplus::FontStyleBold, Gdiplus::UnitPixel);
-    m_gpCardSub       = std::make_unique<Gdiplus::Font>(pRegular, dpf(12.0f), Gdiplus::FontStyleRegular, Gdiplus::UnitPixel);
-    m_gpCardCatHeader = std::make_unique<Gdiplus::Font>(pRegular, dpf(11.3f), Gdiplus::FontStyleBold, Gdiplus::UnitPixel);
-    m_gpCardTag       = std::make_unique<Gdiplus::Font>(pRegular, dpf(11.3f), Gdiplus::FontStyleRegular, Gdiplus::UnitPixel);
-    m_gpCardLink      = std::make_unique<Gdiplus::Font>(pRegular, dpf(11.3f), Gdiplus::FontStyleBold, Gdiplus::UnitPixel);
+    // Pre-measure the constant "Сайт" link label once per DPI to keep hit-testing O(1)
+    m_websiteLinkWidth = dpf(64.0f);
+    if (m_gpSmall) {
+        HDC hdc = GetDC(nullptr);
+        if (hdc) {
+            {
+                Gdiplus::Graphics g(hdc);
+                g.SetTextRenderingHint(Gdiplus::TextRenderingHintClearTypeGridFit);
+                Gdiplus::StringFormat sf(Gdiplus::StringFormat::GenericTypographic());
+                Gdiplus::RectF bounds;
+                g.MeasureString(WEBSITE_LINK_LABEL, -1, m_gpSmall.get(), Gdiplus::PointF(0.0f, 0.0f), &sf, &bounds);
+                // 8px left pad + text + 6px gap + 10px arrow icon + 8px right pad = text + 32px
+                m_websiteLinkWidth = std::ceil(bounds.Width) + dpf(32.0f);
+            }
+            ReleaseDC(nullptr, hdc);
+        }
+    }
 }
 
 void SmartDnsDialog::apply_fonts_to_controls() {
@@ -904,7 +952,7 @@ bool SmartDnsDialog::create_dialog_window() {
     m_hWnd = CreateWindowExW(
         dwExStyle,
         DIALOG_CLASS_NAME,
-        L"Каталог SmartDNS — Разблокировка нейросетей и сервисов",
+        L"Каталог SmartDNS",
         dwStyle,
         posX, posY,
         winWidth, winHeight,
@@ -930,11 +978,23 @@ bool SmartDnsDialog::create_dialog_window() {
 }
 
 void SmartDnsDialog::apply_theme() {
-    BOOL useDarkMode = m_isDarkMode ? TRUE : FALSE;
-    DwmSetWindowAttribute(m_hWnd, 20 /* DWMWA_USE_IMMERSIVE_DARK_MODE */, &useDarkMode, sizeof(useDarkMode));
-    DwmSetWindowAttribute(m_hWnd, 19, &useDarkMode, sizeof(useDarkMode));
-    DWORD cornerPref = 2; // DWMWCP_ROUND
-    DwmSetWindowAttribute(m_hWnd, 33 /* DWMWA_WINDOW_CORNER_PREFERENCE */, &cornerPref, sizeof(cornerPref));
+    ApplyWindowStyleBackdrop(m_hWnd, m_isDarkMode, m_uiStyle);
+}
+
+RECT SmartDnsDialog::get_search_box_rect() const {
+    RECT rcClient{};
+    if (m_hWnd && IsWindow(m_hWnd)) {
+        GetClientRect(m_hWnd, &rcClient);
+    }
+    int clientWidth = rcClient.right - rcClient.left;
+    int marginX = dp(UiMetrics::MARGIN_DIALOG);
+    int contentWidth = std::max(dp(200), clientWidth - 2 * marginX);
+    RECT rc{};
+    rc.left   = marginX;
+    rc.top    = dp(SEARCH_BOX_Y);
+    rc.right  = marginX + contentWidth;
+    rc.bottom = dp(SEARCH_BOX_Y + SEARCH_BOX_H);
+    return rc;
 }
 
 LRESULT CALLBACK SmartDnsDialog::search_edit_subclass(
@@ -946,14 +1006,9 @@ LRESULT CALLBACK SmartDnsDialog::search_edit_subclass(
 
     auto invalidateSearchCard = [pDlg]() {
         if (pDlg->m_hWnd && IsWindow(pDlg->m_hWnd)) {
-            RECT rcClient{};
-            GetClientRect(pDlg->m_hWnd, &rcClient);
-            RECT rcInv = {
-                pDlg->dp(172),
-                pDlg->dp(80),
-                rcClient.right - pDlg->dp(18),
-                pDlg->dp(116)
-            };
+            RECT rcInv = pDlg->get_search_box_rect();
+            int pad = pDlg->dp(UiMetrics::SPACE_4);
+            InflateRect(&rcInv, pad, pad);
             InvalidateRect(pDlg->m_hWnd, &rcInv, FALSE);
         }
     };
@@ -1006,29 +1061,30 @@ void SmartDnsDialog::create_controls() {
     int clientWidth = rcClient.right - rcClient.left;
     int clientHeight = rcClient.bottom - rcClient.top;
 
-    int marginX = dp(20);
+    int marginX = dp(UiMetrics::MARGIN_DIALOG);
     int contentWidth = std::max(dp(240), clientWidth - (marginX * 2));
 
-    int searchBoxX = marginX + dp(154);
-    int searchBoxY = dp(82);
-    int searchBoxW = std::max(dp(140), contentWidth - dp(154));
-    int editInsetX = dp(10);
-    int editInsetY = dp(6);
-    int editH = dp(20);
+    RECT rcSearch = get_search_box_rect();
+    int editInsetLeft  = dp(36); // 12px pad + 16px search icon + 8px gap
+    int editInsetRight = dp(UiMetrics::SPACE_12);
+    int editInsetY     = dp(UiMetrics::SPACE_8);
+    int editH          = dp(UiMetrics::BODY_LINE_H);
 
     m_hSearchEdit = CreateWindowExW(0, L"EDIT", L"",
         WS_CHILD | WS_VISIBLE | WS_TABSTOP | ES_AUTOHSCROLL,
-        searchBoxX + editInsetX, searchBoxY + editInsetY, std::max(dp(80), searchBoxW - 2 * editInsetX), editH,
+        rcSearch.left + editInsetLeft, rcSearch.top + editInsetY,
+        std::max(dp(80), static_cast<int>(rcSearch.right - rcSearch.left) - editInsetLeft - editInsetRight), editH,
         m_hWnd, reinterpret_cast<HMENU>(static_cast<INT_PTR>(IDC_EDIT_SMARTDNS_SEARCH)), m_hInstance, nullptr);
     SendMessageW(m_hSearchEdit, WM_SETFONT, reinterpret_cast<WPARAM>(m_hFontRegular), TRUE);
-    SendMessageW(m_hSearchEdit, EM_SETCUEBANNER, TRUE, reinterpret_cast<LPARAM>(L"Введите название (например: ChatGPT, Spotify, Discord, Canva, Notion, Claude)..."));
+    SendMessageW(m_hSearchEdit, EM_SETCUEBANNER, TRUE,
+        reinterpret_cast<LPARAM>(L"Поиск по сервису или провайдеру \u2014 ChatGPT, Discord, Spotify"));
     SetWindowSubclass(m_hSearchEdit, search_edit_subclass, 501, reinterpret_cast<DWORD_PTR>(this));
 
-    int listTop = dp(148);
-    int bottomButtonsH = dp(38);
-    int listBottomMargin = dp(16);
-    int gapBelowList = dp(16);
-    int listHeight = std::max(dp(80), clientHeight - listTop - bottomButtonsH - listBottomMargin - gapBelowList);
+    int listTop          = dp(LIST_TOP_Y);
+    int bottomButtonsH   = dp(FOOTER_BTN_H);
+    int listBottomMargin = dp(FOOTER_BOTTOM_MARGIN);
+    int gapBelowList     = dp(FOOTER_GAP_ABOVE);
+    int listHeight       = std::max(dp(80), clientHeight - listTop - bottomButtonsH - listBottomMargin - gapBelowList);
 
     m_hListWnd = CreateWindowExW(
         0,
@@ -1039,33 +1095,33 @@ void SmartDnsDialog::create_controls() {
         m_hWnd, reinterpret_cast<HMENU>(static_cast<INT_PTR>(IDC_LIST_SMARTDNS)), m_hInstance, this
     );
 
-    int curY = listTop + listHeight + gapBelowList;
+    int curY       = listTop + listHeight + gapBelowList;
+    int btnApplyW  = dp(148);
+    int btnPickW   = dp(104);
+    int btnWebW    = dp(96);
+    int btnVerifyW = dp(168);
+    int btnCloseW  = dp(96);
+    int groupGap   = dp(UiMetrics::SPACE_12);
+    int itemGap    = dp(UiMetrics::ITEM_GAP);
 
-    int btnApplyW  = dp(165);
-    int btnPickW   = dp(110);
-    int btnWebW    = dp(140);
-    int btnVerifyW = dp(165);
-    int btnCloseW  = dp(95);
-    int gap        = dp(8);
-
-    m_hBtnApply = CreateWindowExW(0, WC_BUTTONW, L"Применить этот DNS",
+    m_hBtnApply = CreateWindowExW(0, WC_BUTTONW, L"Применить DNS",
         WS_CHILD | WS_VISIBLE | WS_TABSTOP | BS_OWNERDRAW,
         marginX, curY, btnApplyW, bottomButtonsH,
         m_hWnd, reinterpret_cast<HMENU>(static_cast<INT_PTR>(IDC_BTN_SMARTDNS_APPLY)), m_hInstance, nullptr);
 
-    m_hBtnPickIp = CreateWindowExW(0, WC_BUTTONW, L"Пул IP \u25BE",
+    m_hBtnPickIp = CreateWindowExW(0, WC_BUTTONW, L"Пул IP",
         WS_CHILD | WS_VISIBLE | WS_TABSTOP | BS_OWNERDRAW,
-        marginX + btnApplyW + gap, curY, btnPickW, bottomButtonsH,
+        marginX + btnApplyW + groupGap, curY, btnPickW, bottomButtonsH,
         m_hWnd, reinterpret_cast<HMENU>(static_cast<INT_PTR>(IDC_BTN_SMARTDNS_PICK_IP)), m_hInstance, nullptr);
 
-    m_hBtnWebsite = CreateWindowExW(0, WC_BUTTONW, L"Официальный сайт",
+    m_hBtnWebsite = CreateWindowExW(0, WC_BUTTONW, L"Сайт",
         WS_CHILD | WS_VISIBLE | WS_TABSTOP | BS_OWNERDRAW,
-        marginX + btnApplyW + gap + btnPickW + gap, curY, btnWebW, bottomButtonsH,
+        marginX + btnApplyW + groupGap + btnPickW + itemGap, curY, btnWebW, bottomButtonsH,
         m_hWnd, reinterpret_cast<HMENU>(static_cast<INT_PTR>(IDC_BTN_SMARTDNS_WEBSITE)), m_hInstance, nullptr);
 
-    m_hBtnVerify = CreateWindowExW(0, WC_BUTTONW, L"Обновить IP и DoH",
+    m_hBtnVerify = CreateWindowExW(0, WC_BUTTONW, L"Проверить IP и DoH",
         WS_CHILD | WS_VISIBLE | WS_TABSTOP | BS_OWNERDRAW,
-        marginX + btnApplyW + gap + btnPickW + gap + btnWebW + gap, curY, btnVerifyW, bottomButtonsH,
+        marginX + btnApplyW + groupGap + btnPickW + itemGap + btnWebW + itemGap, curY, btnVerifyW, bottomButtonsH,
         m_hWnd, reinterpret_cast<HMENU>(static_cast<INT_PTR>(IDC_BTN_SMARTDNS_SCRAPE_VERIFY)), m_hInstance, nullptr);
 
     m_hBtnClose = CreateWindowExW(0, WC_BUTTONW, L"Закрыть",
@@ -1091,74 +1147,114 @@ void SmartDnsDialog::reposition_controls() {
     int clientHeight = rcClient.bottom - rcClient.top;
     if (clientWidth < 200 || clientHeight < 200) return;
 
-    int marginX = dp(20);
+    int marginX = dp(UiMetrics::MARGIN_DIALOG);
     int contentWidth = std::max(dp(200), clientWidth - (marginX * 2));
 
-    int searchBoxX = marginX + dp(154);
-    int searchBoxY = dp(82);
-    int searchBoxW = std::max(dp(120), contentWidth - dp(154));
-    int editInsetX = dp(10);
-    int editInsetY = dp(6);
-    int editH = dp(20);
+    RECT rcSearch = get_search_box_rect();
+    int editInsetLeft  = dp(36);
+    int editInsetRight = dp(UiMetrics::SPACE_12);
+    int editInsetY     = dp(UiMetrics::SPACE_8);
+    int editH          = dp(UiMetrics::BODY_LINE_H);
 
     if (m_hSearchEdit) {
         SetWindowPos(m_hSearchEdit, nullptr,
-            searchBoxX + editInsetX, searchBoxY + editInsetY,
-            std::max(dp(60), searchBoxW - 2 * editInsetX), editH, SWP_NOZORDER);
+            rcSearch.left + editInsetLeft, rcSearch.top + editInsetY,
+            std::max(dp(60), static_cast<int>(rcSearch.right - rcSearch.left) - editInsetLeft - editInsetRight),
+            editH, SWP_NOZORDER);
     }
 
-    int listTop = dp(148);
-    int bottomButtonsH = dp(38);
-    int listBottomMargin = dp(16);
-    int gapBelowList = dp(16);
-    int listHeight = std::max(dp(80), clientHeight - listTop - bottomButtonsH - listBottomMargin - gapBelowList);
+    int listTop          = dp(LIST_TOP_Y);
+    int bottomButtonsH   = dp(FOOTER_BTN_H);
+    int listBottomMargin = dp(FOOTER_BOTTOM_MARGIN);
+    int gapBelowList     = dp(FOOTER_GAP_ABOVE);
+    int listHeight       = std::max(dp(80), clientHeight - listTop - bottomButtonsH - listBottomMargin - gapBelowList);
 
     if (m_hListWnd) {
         SetWindowPos(m_hListWnd, nullptr, marginX, listTop, contentWidth, listHeight, SWP_NOZORDER);
     }
 
-    int curY = listTop + listHeight + gapBelowList;
-    int btnApplyW  = dp(165);
-    int btnPickW   = dp(110);
-    int btnWebW    = dp(140);
-    int btnVerifyW = dp(165);
-    int btnCloseW  = dp(95);
-    int gap        = dp(8);
+    int curY       = listTop + listHeight + gapBelowList;
+    int btnApplyW  = dp(148);
+    int btnPickW   = dp(104);
+    int btnWebW    = dp(96);
+    int btnVerifyW = dp(168);
+    int btnCloseW  = dp(96);
+    int groupGap   = dp(UiMetrics::SPACE_12);
+    int itemGap    = dp(UiMetrics::ITEM_GAP);
+    int totalGaps  = groupGap + 2 * itemGap + groupGap;
 
-    int totalMinNeeded = btnApplyW + btnPickW + btnWebW + btnVerifyW + btnCloseW + 4 * gap;
+    int totalMinNeeded = btnApplyW + btnPickW + btnWebW + btnVerifyW + btnCloseW + totalGaps;
     if (totalMinNeeded > contentWidth && totalMinNeeded > 0) {
-        float ratio = static_cast<float>(std::max(100, contentWidth - 4 * gap)) /
+        float ratio = static_cast<float>(std::max(100, contentWidth - totalGaps)) /
                       static_cast<float>(btnApplyW + btnPickW + btnWebW + btnVerifyW + btnCloseW);
-        btnApplyW  = std::max(dp(70), static_cast<int>(btnApplyW * ratio));
-        btnPickW   = std::max(dp(55), static_cast<int>(btnPickW * ratio));
-        btnWebW    = std::max(dp(65), static_cast<int>(btnWebW * ratio));
-        btnVerifyW = std::max(dp(70), static_cast<int>(btnVerifyW * ratio));
-        btnCloseW  = std::max(dp(55), static_cast<int>(btnCloseW * ratio));
+        btnApplyW  = std::max(dp(72), static_cast<int>(btnApplyW * ratio));
+        btnPickW   = std::max(dp(60), static_cast<int>(btnPickW * ratio));
+        btnWebW    = std::max(dp(56), static_cast<int>(btnWebW * ratio));
+        btnVerifyW = std::max(dp(80), static_cast<int>(btnVerifyW * ratio));
+        btnCloseW  = std::max(dp(60), static_cast<int>(btnCloseW * ratio));
     }
 
-    if (m_hBtnApply)   SetWindowPos(m_hBtnApply, nullptr, marginX, curY, btnApplyW, bottomButtonsH, SWP_NOZORDER);
-    if (m_hBtnPickIp)  SetWindowPos(m_hBtnPickIp, nullptr, marginX + btnApplyW + gap, curY, btnPickW, bottomButtonsH, SWP_NOZORDER);
-    if (m_hBtnWebsite) SetWindowPos(m_hBtnWebsite, nullptr, marginX + btnApplyW + gap + btnPickW + gap, curY, btnWebW, bottomButtonsH, SWP_NOZORDER);
-    if (m_hBtnVerify)  SetWindowPos(m_hBtnVerify, nullptr, marginX + btnApplyW + gap + btnPickW + gap + btnWebW + gap, curY, btnVerifyW, bottomButtonsH, SWP_NOZORDER);
-    if (m_hBtnClose)   SetWindowPos(m_hBtnClose, nullptr, marginX + contentWidth - btnCloseW, curY, btnCloseW, bottomButtonsH, SWP_NOZORDER);
+    int x = marginX;
+    if (m_hBtnApply)   SetWindowPos(m_hBtnApply,   nullptr, x, curY, btnApplyW,  bottomButtonsH, SWP_NOZORDER);
+    x += btnApplyW + groupGap;
+    if (m_hBtnPickIp)  SetWindowPos(m_hBtnPickIp,  nullptr, x, curY, btnPickW,   bottomButtonsH, SWP_NOZORDER);
+    x += btnPickW + itemGap;
+    if (m_hBtnWebsite) SetWindowPos(m_hBtnWebsite, nullptr, x, curY, btnWebW,    bottomButtonsH, SWP_NOZORDER);
+    x += btnWebW + itemGap;
+    if (m_hBtnVerify)  SetWindowPos(m_hBtnVerify,  nullptr, x, curY, btnVerifyW, bottomButtonsH, SWP_NOZORDER);
+    if (m_hBtnClose)   SetWindowPos(m_hBtnClose,   nullptr, marginX + contentWidth - btnCloseW, curY, btnCloseW, bottomButtonsH, SWP_NOZORDER);
 
     recalculate_item_layouts();
     InvalidateRect(m_hWnd, nullptr, FALSE);
     if (m_hListWnd) InvalidateRect(m_hListWnd, nullptr, TRUE);
 }
 
-Gdiplus::RectF SmartDnsDialog::get_website_pill_rect(Gdiplus::Graphics& g, int cardWidth, int cardY) const {
-    Gdiplus::StringFormat sfCenter(Gdiplus::StringFormat::GenericTypographic());
-    sfCenter.SetAlignment(Gdiplus::StringAlignmentCenter);
-    sfCenter.SetLineAlignment(Gdiplus::StringAlignmentCenter);
+Gdiplus::RectF SmartDnsDialog::get_website_link_rect(int cardWidth, int cardY) const {
+    float linkW = (m_websiteLinkWidth > 0.0f) ? m_websiteLinkWidth : dpf(64.0f);
+    float linkH = dpf(24.0f);
+    float pad   = dpf(static_cast<float>(UiMetrics::CARD_PAD));
+    float linkX = static_cast<float>(cardWidth) - linkW - pad;
+    float linkY = static_cast<float>(cardY) + dpf(14.0f);
+    return Gdiplus::RectF(linkX, linkY, linkW, linkH);
+}
 
-    Gdiplus::RectF linkBounds;
-    g.MeasureString(WEBSITE_PILL_LABEL, -1, m_gpCardLink.get(), Gdiplus::PointF(0.0f, 0.0f), &sfCenter, &linkBounds);
-    float linkBtnW = linkBounds.Width + dpf(22.0f);
-    float linkBtnH = dpf(24.0f);
-    float linkBtnX = static_cast<float>(cardWidth) - linkBtnW - dpf(16.0f);
-    float linkBtnY = static_cast<float>(cardY) + dpf(9.0f);
-    return Gdiplus::RectF(linkBtnX, linkBtnY, linkBtnW, linkBtnH);
+std::wstring SmartDnsDialog::format_endpoints_line(const SmartDnsEntry& e) const {
+    std::wstring addrStr = e.primary_ipv4;
+    if (!e.secondary_ipv4.empty()) {
+        addrStr += L", " + e.secondary_ipv4;
+    }
+    if (e.ip_pool.size() > 2) {
+        addrStr += L"  \u00B7  пул " + std::to_wstring(e.ip_pool.size()) + L" IP";
+    }
+    if (!e.doh_template.empty()) {
+        addrStr += L"  \u00B7  " + e.doh_template;
+    }
+    return addrStr;
+}
+
+std::wstring SmartDnsDialog::format_verified_line(const SmartDnsEntry& e, const ColorPalette& pal, Gdiplus::Color& outColor) const {
+    if (e.udp_alive && e.ping_ms > 0) {
+        std::wstring s = L"UDP " + std::to_wstring(e.ping_ms) + L" мс";
+        if (!e.doh_status.empty()) {
+            s += L"  \u00B7  " + normalize_ms_units(e.doh_status);
+        }
+        outColor = ToGdip(e.ping_ms >= 120 ? pal.accentAmber : pal.accentGreen);
+        return s;
+    }
+    if (e.doh_working) {
+        int dohMs = (e.doh_latency_ms > 0) ? e.doh_latency_ms : e.ping_ms;
+        outColor = ToGdip(pal.accentGreen);
+        if (dohMs > 0) {
+            return L"Только DoH  \u00B7  " + std::to_wstring(dohMs) + L" мс";
+        }
+        return L"Только DoH";
+    }
+    std::wstring s = L"UDP тайм-аут";
+    if (!e.doh_status.empty()) {
+        s += L"  \u00B7  " + normalize_ms_units(e.doh_status);
+    }
+    outColor = ToGdip(pal.accentRed);
+    return s;
 }
 
 void SmartDnsDialog::recalculate_item_layouts() {
@@ -1186,7 +1282,7 @@ void SmartDnsDialog::recalculate_item_layouts() {
         g.SetTextRenderingHint(Gdiplus::TextRenderingHintClearTypeGridFit);
 
         int rowGap = dp(CARD_ROW_GAP_BASE);
-        int scrollReserve = dp(17);
+        int scrollReserve = dp(UiMetrics::SCROLL_RESERVE);
 
         auto measureAll = [&](int cardW) -> int {
             int curY = 0;
@@ -1214,133 +1310,123 @@ void SmartDnsDialog::recalculate_item_layouts() {
 }
 
 int SmartDnsDialog::calculate_item_height(Gdiplus::Graphics& g, const SmartDnsEntry& e, int cardWidth) const {
-    if (!m_gpCardTitle || !m_gpCardBadge || !m_gpCardSub || !m_gpCardCatHeader || !m_gpCardTag || !m_gpCardLink) {
-        return dp(220);
+    if (!m_gpCardTitle || !m_gpSmall || !m_gpMono || !m_gpMonoSmall) {
+        return dp(200);
     }
 
     Gdiplus::StringFormat sfCenter(Gdiplus::StringFormat::GenericTypographic());
     sfCenter.SetAlignment(Gdiplus::StringAlignmentCenter);
     sfCenter.SetLineAlignment(Gdiplus::StringAlignmentCenter);
 
-    float curCardY = dpf(10.0f);
-    float curCardX = dpf(16.0f);
-    float headerStepY = dpf(26.0f);
+    const float pad            = dpf(static_cast<float>(UiMetrics::CARD_PAD));
+    const float dotColW        = dpf(16.0f);
+    const float headerRowH     = dpf(20.0f);
+    const float headerWrapStep = dpf(24.0f);
+    float curCardY = pad;
+    float titleX   = pad + dotColW;
 
-    float maxHeaderLeftW = static_cast<float>(cardWidth) - dpf(24.0f);
+    float maxHeaderRight = static_cast<float>(cardWidth) - pad;
     if (has_valid_http_url(e.website_url)) {
-        Gdiplus::RectF linkRc = get_website_pill_rect(g, cardWidth, 0);
-        maxHeaderLeftW = linkRc.X - dpf(12.0f);
+        Gdiplus::RectF linkRc = get_website_link_rect(cardWidth, 0);
+        maxHeaderRight = linkRc.X - dpf(12.0f);
     }
 
     Gdiplus::RectF nameBounds;
     g.MeasureString(e.name.c_str(), -1, m_gpCardTitle.get(), Gdiplus::PointF(0.0f, 0.0f), &nameBounds);
-    float badgeX = curCardX + nameBounds.Width + dpf(12.0f);
-    if (badgeX > maxHeaderLeftW) {
-        curCardY += headerStepY;
-        badgeX = curCardX;
-        maxHeaderLeftW = static_cast<float>(cardWidth) - dpf(24.0f);
+    float badgeX = titleX + nameBounds.Width + dpf(8.0f);
+    if (badgeX > maxHeaderRight) {
+        curCardY += headerWrapStep;
+        badgeX = titleX;
+        maxHeaderRight = static_cast<float>(cardWidth) - pad;
     }
 
-    auto checkWrapBadge = [&](float neededW) {
-        if (badgeX + neededW > maxHeaderLeftW) {
-            curCardY += headerStepY;
-            badgeX = curCardX;
-            maxHeaderLeftW = static_cast<float>(cardWidth) - dpf(24.0f);
+    auto checkWrapHeader = [&](float neededW) {
+        if (badgeX > titleX && badgeX + neededW > maxHeaderRight) {
+            curCardY += headerWrapStep;
+            badgeX = titleX;
+            maxHeaderRight = static_cast<float>(cardWidth) - pad;
         }
     };
 
-    {
-        Gdiplus::RectF sBounds;
-        g.MeasureString(L"SmartDNS", -1, m_gpCardBadge.get(), Gdiplus::PointF(0.0f, 0.0f), &sfCenter, &sBounds);
-        float pillW = sBounds.Width + dpf(20.0f);
-        checkWrapBadge(pillW);
-        badgeX += pillW + dpf(8.0f);
-    }
-
     if (!e.location.empty()) {
         Gdiplus::RectF locBounds;
-        g.MeasureString(e.location.c_str(), -1, m_gpCardBadge.get(), Gdiplus::PointF(0.0f, 0.0f), &sfCenter, &locBounds);
-        float locW = locBounds.Width + dpf(18.0f);
-        checkWrapBadge(locW);
-        badgeX += locW + dpf(8.0f);
+        g.MeasureString(e.location.c_str(), -1, m_gpSmall.get(), Gdiplus::PointF(0.0f, 0.0f), &locBounds);
+        checkWrapHeader(locBounds.Width);
+        badgeX += locBounds.Width + dpf(8.0f);
     }
 
     if (e.is_active) {
         Gdiplus::RectF actBounds;
-        g.MeasureString(L"Активен в системе", -1, m_gpCardBadge.get(), Gdiplus::PointF(0.0f, 0.0f), &sfCenter, &actBounds);
-        float actW = actBounds.Width + dpf(18.0f);
-        checkWrapBadge(actW);
+        g.MeasureString(L"Активен", -1, m_gpSmall.get(), Gdiplus::PointF(0.0f, 0.0f), &sfCenter, &actBounds);
+        float actW = std::ceil(actBounds.Width) + dpf(16.0f);
+        checkWrapHeader(actW);
     }
 
-    curCardY += headerStepY;
+    curCardY += headerRowH + dpf(8.0f);
 
-    // Addresses row
-    std::wstring addrStr = L"IPv4: " + e.primary_ipv4;
-    if (!e.secondary_ipv4.empty()) addrStr += L", " + e.secondary_ipv4;
-    if (e.ip_pool.size() > 2) {
-        addrStr += L"  [Пул: " + std::to_wstring(e.ip_pool.size()) + L" IP]";
-    }
-    if (!e.doh_template.empty()) addrStr += L"   |   DoH: " + e.doh_template;
-
-    Gdiplus::StringFormat sfAddr;
-    sfAddr.SetTrimming(Gdiplus::StringTrimmingWord);
-    float maxAddrW = std::max(dpf(120.0f), static_cast<float>(cardWidth) - dpf(36.0f));
+    // Tabular monospace endpoints row
+    const float contentW = std::max(dpf(120.0f), static_cast<float>(cardWidth) - 2.0f * pad);
+    std::wstring addrStr = format_endpoints_line(e);
+    Gdiplus::StringFormat sfWrap;
+    sfWrap.SetTrimming(Gdiplus::StringTrimmingWord);
     Gdiplus::RectF addrMeasured;
-    g.MeasureString(addrStr.c_str(), -1, m_gpCardSub.get(), Gdiplus::SizeF(maxAddrW, 0.0f), &sfAddr, &addrMeasured);
+    g.MeasureString(addrStr.c_str(), -1, m_gpMono.get(), Gdiplus::SizeF(contentW, 0.0f), &sfWrap, &addrMeasured);
     float addrH = std::max(dpf(20.0f), std::ceil(addrMeasured.Height));
-    curCardY += addrH + dpf(2.0f);
+    curCardY += addrH + dpf(4.0f);
 
     if (e.is_verified) {
-        curCardY += dpf(18.0f);
+        curCardY += dpf(20.0f); // 16px telemetry line + 4px gap
     }
 
     // Description
-    Gdiplus::StringFormat sfDesc;
-    sfDesc.SetTrimming(Gdiplus::StringTrimmingWord);
-    float maxDescW = std::max(dpf(120.0f), static_cast<float>(cardWidth) - dpf(36.0f));
     Gdiplus::RectF descMeasured;
-    g.MeasureString(e.description.c_str(), -1, m_gpCardSub.get(), Gdiplus::SizeF(maxDescW, 0.0f), &sfDesc, &descMeasured);
-    float descH = std::max(dpf(18.0f), std::ceil(descMeasured.Height));
-    curCardY += descH + dpf(8.0f);
+    g.MeasureString(e.description.c_str(), -1, m_gpSmall.get(), Gdiplus::SizeF(contentW, 0.0f), &sfWrap, &descMeasured);
+    float descH = std::max(dpf(16.0f), std::ceil(descMeasured.Height));
+    curCardY += descH + dpf(12.0f);
 
-    // Separator
-    curCardY += dpf(10.0f);
+    // Hairline separator + 12px gap below
+    curCardY += dpf(12.0f);
 
     // Categories & service chips
-    float maxRowW = std::max(dpf(160.0f), static_cast<float>(cardWidth) - dpf(24.0f));
-    float chipRowStep = dpf(27.0f);
-    float catBottomStep = dpf(29.0f);
+    const float maxRowRight = std::max(dpf(160.0f), static_cast<float>(cardWidth) - pad);
+    const float chipH       = dpf(24.0f);
+    const float chipGapX    = dpf(4.0f);
+    const float chipGapY    = dpf(4.0f);
+    const float chipRowStep = chipH + chipGapY;
+    const float catGapY     = dpf(8.0f);
+    const float gridStep    = dpf(4.0f);
 
-    for (const auto& cat : e.categories) {
-        std::wstring catTitle = cat.name + L":";
-        Gdiplus::RectF catTitleBounds;
-        g.MeasureString(catTitle.c_str(), -1, m_gpCardCatHeader.get(), Gdiplus::PointF(0.0f, 0.0f), &catTitleBounds);
-        float indentX = curCardX + dpf(152.0f);
-        if (curCardX + catTitleBounds.Width + dpf(10.0f) > indentX) {
-            indentX = curCardX + catTitleBounds.Width + dpf(10.0f);
+    for (size_t ci = 0; ci < e.categories.size(); ++ci) {
+        const auto& cat = e.categories[ci];
+        Gdiplus::RectF catBounds;
+        g.MeasureString(cat.name.c_str(), -1, m_gpSmall.get(), Gdiplus::PointF(0.0f, 0.0f), &catBounds);
+        float indentX = pad + dpf(148.0f);
+        float neededLeft = catBounds.Width + dpf(12.0f);
+        if (pad + neededLeft > indentX) {
+            indentX = pad + std::ceil(neededLeft / gridStep) * gridStep;
         }
-        if (indentX > maxRowW - dpf(80.0f)) {
-            curCardY += dpf(22.0f);
-            indentX = curCardX;
+        if (indentX > maxRowRight - dpf(80.0f)) {
+            curCardY += dpf(20.0f);
+            indentX = pad;
         }
 
         float chipX = indentX;
         float chipY = curCardY;
         for (const auto& svc : cat.services) {
             Gdiplus::RectF svcBounds;
-            g.MeasureString(svc.c_str(), -1, m_gpCardTag.get(), Gdiplus::PointF(0.0f, 0.0f), &sfCenter, &svcBounds);
-            float chipW = svcBounds.Width + dpf(20.0f);
-            if (chipX > indentX && chipX + chipW > maxRowW) {
+            g.MeasureString(svc.c_str(), -1, m_gpSmall.get(), Gdiplus::PointF(0.0f, 0.0f), &sfCenter, &svcBounds);
+            float chipW = std::ceil(svcBounds.Width) + dpf(16.0f);
+            if (chipX > indentX && chipX + chipW > maxRowRight) {
                 chipX = indentX;
                 chipY += chipRowStep;
             }
-            chipX += chipW + dpf(6.0f);
+            chipX += chipW + chipGapX;
         }
-        curCardY = chipY + catBottomStep;
+        curCardY = chipY + chipH + ((ci + 1 < e.categories.size()) ? catGapY : 0.0f);
     }
 
-    curCardY += dpf(6.0f);
-    return std::max(dp(140), static_cast<int>(std::ceil(curCardY)));
+    curCardY += pad;
+    return std::max(dp(120), static_cast<int>(std::ceil(curCardY)));
 }
 
 int SmartDnsDialog::get_item_at_point(int mouseY, int& outItemY) const {
@@ -1402,7 +1488,7 @@ void SmartDnsDialog::on_pick_ip_from_pool() {
         for (const auto& c : entry.candidates) {
             if (c.ip == ipUtf8) {
                 if (c.is_alive && c.latency_ms >= 0) {
-                    label += L" (" + std::to_wstring(c.latency_ms) + L" ms)";
+                    label += L" (" + std::to_wstring(c.latency_ms) + L" мс)";
                 } else if (entry.doh_working && !entry.udp_alive) {
                     label += L" (только DoH)";
                 } else {
@@ -1444,10 +1530,10 @@ void SmartDnsDialog::on_pick_ip_from_pool() {
     UINT noneFlags = MF_STRING | (entry.secondary_ipv4.empty() ? MF_CHECKED : 0);
     AppendMenuW(hSubSec, noneFlags, IDM_POOL_SECONDARY_NONE, L"Не использовать (только 1 IP)");
 
-    if (!AppendMenuW(hMenu, MF_POPUP, reinterpret_cast<UINT_PTR>(hSubPri), L"Основной DNS (Primary)")) {
+    if (!AppendMenuW(hMenu, MF_POPUP, reinterpret_cast<UINT_PTR>(hSubPri), L"Основной DNS")) {
         DestroyMenu(hSubPri);
     }
-    if (!AppendMenuW(hMenu, MF_POPUP, reinterpret_cast<UINT_PTR>(hSubSec), L"Резервный DNS (Secondary)")) {
+    if (!AppendMenuW(hMenu, MF_POPUP, reinterpret_cast<UINT_PTR>(hSubSec), L"Резервный DNS")) {
         DestroyMenu(hSubSec);
     }
     AppendMenuW(hMenu, MF_SEPARATOR, 0, nullptr);
@@ -1525,7 +1611,7 @@ void SmartDnsDialog::on_pick_ip_from_pool() {
             }
         }
 
-        m_statusText = L"Выбран IP для " + entry.name + L": " + entry.primary_ipv4 +
+        m_statusText = entry.name + L" \u00B7 выбран IP " + entry.primary_ipv4 +
                        (entry.secondary_ipv4.empty() ? L"" : (L", " + entry.secondary_ipv4));
         recalculate_item_layouts();
         if (m_hListWnd) InvalidateRect(m_hListWnd, nullptr, TRUE);
@@ -1559,10 +1645,10 @@ void SmartDnsDialog::on_verify_and_scrape_ips() {
 
     if (m_hBtnVerify && IsWindow(m_hBtnVerify)) {
         EnableWindow(m_hBtnVerify, FALSE);
-        SetWindowTextW(m_hBtnVerify, L"Проверка...");
+        SetWindowTextW(m_hBtnVerify, L"Проверка");
         InvalidateRect(m_hBtnVerify, nullptr, FALSE);
     }
-    m_statusText = L"Скрейпинг актуальных IP и тестирование DoH...";
+    m_statusText = L"Поиск рабочих IP и проверка DoH";
     InvalidateRect(m_hWnd, nullptr, FALSE);
 
     HWND hWndDlg = m_hWnd;
@@ -1641,47 +1727,19 @@ void SmartDnsDialog::draw_custom_button(DRAWITEMSTRUCT* pDis) {
     int h = rc.bottom - rc.top;
     if (w <= 0 || h <= 0) return;
 
-    auto pal = GetPalette(m_isDarkMode);
-    bool isPrimary = (pDis->CtlID == IDC_BTN_SMARTDNS_APPLY);
+    auto pal = GetPalette(m_isDarkMode, m_uiStyle);
+    bool isPrimary  = (pDis->CtlID == IDC_BTN_SMARTDNS_APPLY);
+    bool isPickIp   = (pDis->CtlID == IDC_BTN_SMARTDNS_PICK_IP);
     bool isDisabled = (pDis->itemState & ODS_DISABLED) != 0;
+    bool isFocused  = (pDis->itemState & ODS_FOCUS) != 0;
 
     auto* anim = reinterpret_cast<ButtonAnimationState*>(GetPropW(pDis->hwndItem, L"QuickDnsAnim"));
     float hoverVal = anim ? anim->hover : 0.0f;
     bool isPressed = (pDis->itemState & ODS_SELECTED) || (anim && anim->isPressed);
 
-    COLORREF baseBg, hoverBg, pressBg, baseBorder, hoverBorder, textColor;
-    if (isPrimary) {
-        if (isDisabled) {
-            baseBg = m_isDarkMode ? RGB(30, 42, 60) : RGB(210, 222, 238);
-            baseBorder = m_isDarkMode ? RGB(45, 58, 80) : RGB(180, 198, 222);
-            textColor = m_isDarkMode ? RGB(110, 128, 155) : RGB(130, 150, 180);
-            hoverBg = baseBg; pressBg = baseBg; hoverBorder = baseBorder;
-        } else {
-            baseBg = pal.btnPrimaryBg;
-            hoverBg = pal.btnPrimaryHover;
-            pressBg = pal.btnPrimaryPress;
-            baseBorder = pal.btnPrimaryBorder;
-            hoverBorder = pal.btnPrimaryHover;
-            textColor = pal.btnPrimaryText;
-        }
-    } else {
-        if (isDisabled) {
-            baseBg = m_isDarkMode ? RGB(24, 27, 36) : RGB(241, 245, 249);
-            baseBorder = m_isDarkMode ? RGB(38, 43, 56) : RGB(226, 232, 240);
-            textColor = m_isDarkMode ? RGB(85, 95, 115) : RGB(148, 163, 184);
-            hoverBg = baseBg; pressBg = baseBg; hoverBorder = baseBorder;
-        } else {
-            baseBg = pal.btnUtilBg;
-            hoverBg = pal.btnUtilHover;
-            pressBg = pal.btnUtilPress;
-            baseBorder = pal.btnUtilBorder;
-            hoverBorder = m_isDarkMode ? RGB(70, 85, 110) : RGB(180, 195, 220);
-            textColor = pal.btnUtilText;
-        }
-    }
-
-    COLORREF curBg = isDisabled ? baseBg : (isPressed ? pressBg : LerpColor(baseBg, hoverBg, hoverVal));
-    COLORREF curBorder = isDisabled ? baseBorder : LerpColor(baseBorder, hoverBorder, hoverVal);
+    COLORREF textColor = isDisabled
+        ? pal.textDisabled
+        : (isPrimary ? pal.btnPrimaryText : pal.btnUtilText);
 
     HDC hdcMem = CreateCompatibleDC(hdc);
     HBITMAP hbmMem = CreateCompatibleBitmap(hdc, w, h);
@@ -1691,24 +1749,55 @@ void SmartDnsDialog::draw_custom_button(DRAWITEMSTRUCT* pDis) {
     }
     HGDIOBJ oldBmp = SelectObject(hdcMem, hbmMem);
 
+    COLORREF canvasCol = pal.bg;
+    if (m_uiStyle == UiStyle::LiquidGlass && m_hWnd && IsWindow(m_hWnd)) {
+        RECT rcParent{};
+        RECT rcBtnScreen{};
+        if (GetClientRect(m_hWnd, &rcParent) && GetWindowRect(pDis->hwndItem, &rcBtnScreen)) {
+            POINT ptCenter = {
+                (rcBtnScreen.left + rcBtnScreen.right) / 2,
+                (rcBtnScreen.top + rcBtnScreen.bottom) / 2
+            };
+            ScreenToClient(m_hWnd, &ptCenter);
+            int parentH = rcParent.bottom - rcParent.top;
+            float normY = (parentH > 0)
+                ? (static_cast<float>(ptCenter.y) / static_cast<float>(parentH))
+                : 1.0f;
+            canvasCol = SampleCanvasColor(normY, pal, m_isDarkMode, m_uiStyle);
+        }
+    }
+
     RECT rcLocal = { 0, 0, w, h };
-    HBRUSH hbrWin = CreateSolidBrush(pal.bg);
+    HBRUSH hbrWin = CreateSolidBrush(canvasCol);
     FillRect(hdcMem, &rcLocal, hbrWin);
     DeleteObject(hbrWin);
+
+    Gdiplus::RectF btnRect(0.5f, 0.5f, static_cast<float>(w) - 1.0f, static_cast<float>(h) - 1.0f);
+    float btnRadius = dpf(ControlRadius(m_uiStyle));
 
     {
         Gdiplus::Graphics g(hdcMem);
         g.SetSmoothingMode(Gdiplus::SmoothingModeAntiAlias);
         g.SetPixelOffsetMode(Gdiplus::PixelOffsetModeHalf);
 
-        Gdiplus::GraphicsPath path;
-        AddRoundedRect(path, Gdiplus::RectF(0.5f, 0.5f, static_cast<float>(w) - 1.0f, static_cast<float>(h) - 1.0f), dpf(7.0f));
+        DrawControlSurface(g, btnRect, btnRadius, pal, m_isDarkMode, m_uiStyle,
+                           isPrimary, hoverVal > 0.0f, isPressed, isDisabled,
+                           hoverVal, dpf(1.0f));
 
-        Gdiplus::SolidBrush br(Gdiplus::Color(255, GetRValue(curBg), GetGValue(curBg), GetBValue(curBg)));
-        g.FillPath(&br, &path);
-
-        Gdiplus::Pen pen(Gdiplus::Color(255, GetRValue(curBorder), GetGValue(curBorder), GetBValue(curBorder)), 1.0f);
-        g.DrawPath(&pen, &path);
+        if (isFocused && !isDisabled) {
+            DrawFocusRing(g, pal, btnRect, btnRadius, dpf(1.0f));
+            if (isPrimary) {
+                float inset = dpf(2.5f);
+                Gdiplus::RectF innerRc(btnRect.X + inset, btnRect.Y + inset,
+                                       btnRect.Width - 2.0f * inset, btnRect.Height - 2.0f * inset);
+                if (innerRc.Width > 0.0f && innerRc.Height > 0.0f) {
+                    Gdiplus::GraphicsPath innerPath;
+                    AddRoundedRect(innerPath, innerRc, std::max(2.0f, btnRadius - inset));
+                    Gdiplus::Pen innerPen(ToGdip(pal.btnPrimaryText, 190), 1.0f);
+                    g.DrawPath(&innerPen, &innerPath);
+                }
+            }
+        }
     }
 
     wchar_t btnText[128] = {};
@@ -1716,18 +1805,32 @@ void SmartDnsDialog::draw_custom_button(DRAWITEMSTRUCT* pDis) {
 
     SetBkMode(hdcMem, TRANSPARENT);
     SetTextColor(hdcMem, textColor);
-    HFONT hFont = isPrimary ? m_hFontBold : m_hFontRegular;
+    HFONT hFont = isPrimary ? m_hFontSemibold : m_hFontRegular;
     HGDIOBJ oldFont = SelectObject(hdcMem, hFont);
 
-    RECT rcText = rcLocal;
-    if (isPressed && !isDisabled) {
-        rcText.left += 1;
-        rcText.top += 1;
-        rcText.right += 1;
-        rcText.bottom += 1;
-    }
+    if (isPickIp) {
+        RECT rcMeasure = {};
+        DrawTextW(hdcMem, btnText, -1, &rcMeasure, DT_SINGLELINE | DT_CALCRECT);
+        int textW    = rcMeasure.right - rcMeasure.left;
+        int gapW     = dp(UiMetrics::SPACE_8);
+        int chevronW = dp(8);
+        int totalW   = textW + gapW + chevronW;
+        int startX   = std::max(dp(UiMetrics::SPACE_8), (w - totalW) / 2);
 
-    DrawTextW(hdcMem, btnText, -1, &rcText, DT_CENTER | DT_VCENTER | DT_SINGLELINE);
+        RECT rcText = { startX, 0, startX + textW, h };
+        DrawTextW(hdcMem, btnText, -1, &rcText, DT_LEFT | DT_VCENTER | DT_SINGLELINE);
+
+        Gdiplus::Graphics g(hdcMem);
+        g.SetSmoothingMode(Gdiplus::SmoothingModeAntiAlias);
+        g.SetPixelOffsetMode(Gdiplus::PixelOffsetModeHalf);
+        float chevX = static_cast<float>(startX + textW + gapW);
+        float chevH = dpf(4.0f);
+        float chevY = (static_cast<float>(h) - chevH) * 0.5f + dpf(0.5f);
+        draw_chevron_down_icon(g, chevX, chevY, static_cast<float>(chevronW), chevH,
+                               ToGdip(textColor), dpf(UiMetrics::ICON_STROKE));
+    } else {
+        DrawTextW(hdcMem, btnText, -1, &rcLocal, DT_CENTER | DT_VCENTER | DT_SINGLELINE);
+    }
 
     SelectObject(hdcMem, oldFont);
     BitBlt(hdc, rc.left, rc.top, w, h, hdcMem, 0, 0, SRCCOPY);
@@ -1738,232 +1841,249 @@ void SmartDnsDialog::draw_custom_button(DRAWITEMSTRUCT* pDis) {
 
 void SmartDnsDialog::draw_card_item(Gdiplus::Graphics& g, size_t index, int y, int width, int height, bool isSelected, bool isHovered) {
     if (index >= m_filteredIndices.size()) return;
-    if (!m_gpCardTitle || !m_gpCardBadge || !m_gpCardSub || !m_gpCardCatHeader || !m_gpCardTag || !m_gpCardLink) return;
+    if (!m_gpCardTitle || !m_gpSmall || !m_gpMono || !m_gpMonoSmall) return;
 
     size_t realIdx = m_filteredIndices[index];
     const auto& e = m_allEntries[realIdx];
-    auto pal = GetPalette(m_isDarkMode);
+    auto pal = GetPalette(m_isDarkMode, m_uiStyle);
 
-    // 1. Card container background
-    Gdiplus::RectF rcCard(0.5f, static_cast<float>(y) + 0.5f, static_cast<float>(width) - 1.0f, static_cast<float>(height) - 1.0f);
+    const float pad        = dpf(static_cast<float>(UiMetrics::CARD_PAD));
+    const float cardRadius = dpf(CardRadius(m_uiStyle));
+    const float tagRadius  = dpf(TagRadius(m_uiStyle));
+
+    // 1. Card surface & hairline border (selection / hover / focus preserved)
+    Gdiplus::RectF rcCard(0.5f, static_cast<float>(y) + 0.5f,
+                          static_cast<float>(width) - 1.0f, static_cast<float>(height) - 1.0f);
     Gdiplus::GraphicsPath cardPath;
-    AddRoundedRect(cardPath, rcCard, dpf(8.0f));
+    AddRoundedRect(cardPath, rcCard, cardRadius);
 
-    COLORREF bgCol = isSelected
-        ? (m_isDarkMode ? RGB(36, 44, 60) : RGB(232, 240, 255))
-        : pal.cardBg;
-    COLORREF borderCol = isSelected
-        ? (m_isDarkMode ? RGB(96, 165, 250) : RGB(37, 99, 235))
-        : (isHovered ? (m_isDarkMode ? RGB(75, 90, 115) : RGB(180, 195, 220)) : pal.cardBorder);
-    float borderWidth = isSelected ? 1.5f : 1.0f;
+    DrawSurfaceCard(g, rcCard, cardRadius, pal, m_isDarkMode, m_uiStyle, isSelected, dpf(1.0f));
 
-    Gdiplus::SolidBrush cardBr(Gdiplus::Color(255, GetRValue(bgCol), GetGValue(bgCol), GetBValue(bgCol)));
-    Gdiplus::Pen cardPen(Gdiplus::Color(255, GetRValue(borderCol), GetGValue(borderCol), GetBValue(borderCol)), borderWidth);
-    g.FillPath(&cardBr, &cardPath);
-    g.DrawPath(&cardPen, &cardPath);
+    if (isHovered && !isSelected) {
+        if (m_uiStyle == UiStyle::LiquidGlass) {
+            Gdiplus::SolidBrush hoverTint(ToGdip(pal.textPrimary, m_isDarkMode ? 10 : 8));
+            g.FillPath(&hoverTint, &cardPath);
+            Gdiplus::Pen hoverPen(ToGdip(pal.textPrimary, m_isDarkMode ? 48 : 34),
+                                  UiMetrics::HAIRLINE_PX * dpf(1.0f));
+            g.DrawPath(&hoverPen, &cardPath);
+        } else {
+            Gdiplus::SolidBrush hoverBr(ToGdip(LerpColor(pal.cardBg, pal.surfaceRaised, 0.45f)));
+            Gdiplus::Pen hoverPen(HairlineGdipColor(pal, 34), UiMetrics::HAIRLINE_PX * dpf(1.0f));
+            g.FillPath(&hoverBr, &cardPath);
+            g.DrawPath(&hoverPen, &cardPath);
+        }
+    } else if (isSelected) {
+        Gdiplus::Color selBorderColor = ToGdip(
+            e.is_active ? pal.accentGreen : pal.accentBlue,
+            m_uiStyle == UiStyle::LiquidGlass ? (m_isDarkMode ? 150 : 165) : (m_isDarkMode ? 100 : 120));
+        Gdiplus::Pen selPen(selBorderColor, UiMetrics::HAIRLINE_PX * dpf(1.0f));
+        g.DrawPath(&selPen, &cardPath);
+    }
 
-    // Left indicator bar
+    if (isSelected && m_listFocused) {
+        DrawFocusRing(g, pal, rcCard, cardRadius, dpf(1.0f));
+    }
+
+    // Left accent indicator bar for active/selected card
     if (isSelected || e.is_active) {
         Gdiplus::GraphicsPath selBarPath;
-        AddRoundedRect(selBarPath, Gdiplus::RectF(dpf(2.0f), static_cast<float>(y) + dpf(8.0f), dpf(3.5f), static_cast<float>(height) - dpf(16.0f)), dpf(2.0f));
-        COLORREF barColor = e.is_active ? RGB(34, 197, 94) : (m_isDarkMode ? RGB(96, 165, 250) : RGB(37, 99, 235));
-        Gdiplus::SolidBrush selBarBr(Gdiplus::Color(255, GetRValue(barColor), GetGValue(barColor), GetBValue(barColor)));
+        float barInsetY = (m_uiStyle == UiStyle::LiquidGlass) ? dpf(16.0f) : dpf(12.0f);
+        AddRoundedRect(selBarPath,
+            Gdiplus::RectF(dpf(2.0f), static_cast<float>(y) + barInsetY,
+                           dpf(3.0f), std::max(dpf(12.0f), static_cast<float>(height) - 2.0f * barInsetY)),
+            dpf(1.5f));
+        Gdiplus::SolidBrush selBarBr(ToGdip(e.is_active ? pal.accentGreen : pal.accentBlue));
         g.FillPath(&selBarBr, &selBarPath);
     }
 
-    Gdiplus::SolidBrush textPriBr(Gdiplus::Color(255, GetRValue(pal.textPrimary), GetGValue(pal.textPrimary), GetBValue(pal.textPrimary)));
-    Gdiplus::SolidBrush textSecBr(Gdiplus::Color(255, GetRValue(pal.textSecondary), GetGValue(pal.textSecondary), GetBValue(pal.textSecondary)));
-    Gdiplus::SolidBrush textMutedBr(Gdiplus::Color(255, GetRValue(pal.textMuted), GetGValue(pal.textMuted), GetBValue(pal.textMuted)));
+    Gdiplus::SolidBrush textPriBr(ToGdip(pal.textPrimary));
+    Gdiplus::SolidBrush textSecBr(ToGdip(pal.textSecondary));
+    Gdiplus::SolidBrush textMutedBr(ToGdip(pal.textMuted));
 
     Gdiplus::StringFormat sfCenter(Gdiplus::StringFormat::GenericTypographic());
     sfCenter.SetAlignment(Gdiplus::StringAlignmentCenter);
     sfCenter.SetLineAlignment(Gdiplus::StringAlignmentCenter);
 
-    float maxHeaderLeftW = static_cast<float>(width) - dpf(24.0f);
+    // 2. Top-right quiet website link with vector external-arrow icon
+    float maxHeaderRight = static_cast<float>(width) - pad;
     if (has_valid_http_url(e.website_url)) {
-        Gdiplus::RectF linkRc = get_website_pill_rect(g, width, y);
-        Gdiplus::GraphicsPath linkPath;
-        AddRoundedRect(linkPath, linkRc, dpf(4.5f));
-        Gdiplus::SolidBrush linkBgBr(m_isDarkMode ? Gdiplus::Color(40, 59, 130, 246) : Gdiplus::Color(25, 37, 99, 235));
-        Gdiplus::Pen linkPen(m_isDarkMode ? Gdiplus::Color(100, 96, 165, 250) : Gdiplus::Color(80, 37, 99, 235), 1.0f);
-        g.FillPath(&linkBgBr, &linkPath);
-        g.DrawPath(&linkPen, &linkPath);
+        Gdiplus::RectF linkRc = get_website_link_rect(width, y);
+        bool isLinkHovered = (static_cast<int>(index) == m_hoveredLinkIndex);
 
-        Gdiplus::SolidBrush linkTextBr(m_isDarkMode ? Gdiplus::Color(255, 147, 197, 253) : Gdiplus::Color(255, 37, 99, 235));
-        g.DrawString(WEBSITE_PILL_LABEL, -1, m_gpCardLink.get(), linkRc, &sfCenter, &linkTextBr);
-        maxHeaderLeftW = linkRc.X - dpf(12.0f);
+        if (isLinkHovered) {
+            Gdiplus::GraphicsPath linkPath;
+            AddRoundedRect(linkPath, linkRc, tagRadius);
+            Gdiplus::SolidBrush linkBgBr(ToGdip(pal.textPrimary, m_isDarkMode ? 14 : 10));
+            Gdiplus::Pen linkPen(HairlineGdipColor(pal, 30), UiMetrics::HAIRLINE_PX);
+            g.FillPath(&linkBgBr, &linkPath);
+            g.DrawPath(&linkPen, &linkPath);
+        }
+
+        Gdiplus::Color linkColor = ToGdip(isLinkHovered ? pal.textPrimary : pal.textMuted);
+        Gdiplus::SolidBrush linkTextBr(linkColor);
+
+        Gdiplus::StringFormat sfLeftCenter(Gdiplus::StringFormat::GenericTypographic());
+        sfLeftCenter.SetAlignment(Gdiplus::StringAlignmentNear);
+        sfLeftCenter.SetLineAlignment(Gdiplus::StringAlignmentCenter);
+
+        Gdiplus::RectF linkTextRc(linkRc.X + dpf(8.0f), linkRc.Y,
+                                  std::max(dpf(16.0f), linkRc.Width - dpf(24.0f)), linkRc.Height);
+        g.DrawString(WEBSITE_LINK_LABEL, -1, m_gpSmall.get(), linkTextRc, &sfLeftCenter, &linkTextBr);
+
+        float iconSize = dpf(10.0f);
+        float iconX    = linkRc.GetRight() - dpf(8.0f) - iconSize;
+        float iconY    = linkRc.Y + (linkRc.Height - iconSize) * 0.5f;
+        draw_external_arrow_icon(g, iconX, iconY, iconSize, linkColor, dpf(UiMetrics::ICON_STROKE));
+
+        maxHeaderRight = linkRc.X - dpf(12.0f);
     }
 
-    float curCardY = static_cast<float>(y) + dpf(10.0f);
-    float curCardX = dpf(16.0f);
-    float headerStepY = dpf(26.0f);
-    float badgeH = dpf(22.0f);
+    // 3. Header row: signature 6px flat node status dot + title + quiet location + optional "Активен" badge
+    const float dotColW        = dpf(16.0f);
+    const float headerRowH     = dpf(20.0f);
+    const float headerWrapStep = dpf(24.0f);
+    float curCardY = static_cast<float>(y) + pad;
+    float titleX   = pad + dotColW;
 
-    g.DrawString(e.name.c_str(), -1, m_gpCardTitle.get(), Gdiplus::PointF(curCardX, curCardY), &textPriBr);
+    // Signature 6px flat status dot (no glow halo), aligned in one vertical column across all cards
+    {
+        float dotDia = dpf(static_cast<float>(UiMetrics::STATUS_DOT));
+        float dotX   = pad;
+        float dotY   = curCardY + (headerRowH - dotDia) * 0.5f;
+        Gdiplus::Color dotColor;
+        if (e.is_active) {
+            dotColor = ToGdip(pal.accentGreen);
+        } else if (e.is_verified) {
+            if (e.udp_alive && e.ping_ms > 0) {
+                dotColor = ToGdip(e.ping_ms >= 120 ? pal.accentAmber : pal.accentGreen);
+            } else if (e.doh_working) {
+                dotColor = ToGdip(pal.accentGreen);
+            } else {
+                dotColor = ToGdip(pal.accentRed);
+            }
+        } else if (isSelected) {
+            dotColor = ToGdip(pal.accentBlue);
+        } else {
+            dotColor = ToGdip(pal.textMuted, 96);
+        }
+        Gdiplus::SolidBrush dotBr(dotColor);
+        g.FillEllipse(&dotBr, dotX, dotY, dotDia, dotDia);
+    }
+
+    g.DrawString(e.name.c_str(), -1, m_gpCardTitle.get(), Gdiplus::PointF(titleX, curCardY), &textPriBr);
 
     Gdiplus::RectF nameBounds;
     g.MeasureString(e.name.c_str(), -1, m_gpCardTitle.get(), Gdiplus::PointF(0.0f, 0.0f), &nameBounds);
-    float badgeX = curCardX + nameBounds.Width + dpf(12.0f);
-    if (badgeX > maxHeaderLeftW) {
-        curCardY += headerStepY;
-        badgeX = curCardX;
-        maxHeaderLeftW = static_cast<float>(width) - dpf(24.0f);
+    float badgeX = titleX + nameBounds.Width + dpf(8.0f);
+    if (badgeX > maxHeaderRight) {
+        curCardY += headerWrapStep;
+        badgeX = titleX;
+        maxHeaderRight = static_cast<float>(width) - pad;
     }
 
-    auto checkWrapBadge = [&](float neededW) {
-        if (badgeX + neededW > maxHeaderLeftW) {
-            curCardY += headerStepY;
-            badgeX = curCardX;
-            maxHeaderLeftW = static_cast<float>(width) - dpf(24.0f);
+    auto checkWrapHeader = [&](float neededW) {
+        if (badgeX > titleX && badgeX + neededW > maxHeaderRight) {
+            curCardY += headerWrapStep;
+            badgeX = titleX;
+            maxHeaderRight = static_cast<float>(width) - pad;
         }
     };
 
-    // [SmartDNS] green pill badge
-    {
-        Gdiplus::RectF sBounds;
-        g.MeasureString(L"SmartDNS", -1, m_gpCardBadge.get(), Gdiplus::PointF(0.0f, 0.0f), &sfCenter, &sBounds);
-        float pillW = sBounds.Width + dpf(20.0f);
-        checkWrapBadge(pillW);
-
-        Gdiplus::RectF pillRc(badgeX, curCardY, pillW, badgeH);
-        Gdiplus::GraphicsPath pillPath;
-        AddRoundedRect(pillPath, pillRc, dpf(4.5f));
-        Gdiplus::SolidBrush pillBg(Gdiplus::Color(45, 34, 197, 94));
-        Gdiplus::Pen pillPen(Gdiplus::Color(140, 34, 197, 94), 1.0f);
-        g.FillPath(&pillBg, &pillPath);
-        g.DrawPath(&pillPen, &pillPath);
-
-        Gdiplus::SolidBrush pillText(Gdiplus::Color(255, 34, 197, 94));
-        g.DrawString(L"SmartDNS", -1, m_gpCardBadge.get(), pillRc, &sfCenter, &pillText);
-        badgeX += pillW + dpf(8.0f);
-    }
-
-    // Location badge
+    // Quiet muted location metadata (no badge box clutter)
     if (!e.location.empty()) {
         Gdiplus::RectF locBounds;
-        g.MeasureString(e.location.c_str(), -1, m_gpCardBadge.get(), Gdiplus::PointF(0.0f, 0.0f), &sfCenter, &locBounds);
-        float locW = locBounds.Width + dpf(18.0f);
-        checkWrapBadge(locW);
-
-        Gdiplus::RectF locRc(badgeX, curCardY, locW, badgeH);
-        Gdiplus::GraphicsPath locPath;
-        AddRoundedRect(locPath, locRc, dpf(4.5f));
-
-        Gdiplus::SolidBrush locBg(m_isDarkMode ? Gdiplus::Color(255, 38, 44, 56) : Gdiplus::Color(255, 235, 240, 248));
-        Gdiplus::Pen locPen(m_isDarkMode ? Gdiplus::Color(255, 60, 70, 88) : Gdiplus::Color(255, 205, 215, 228), 1.0f);
-        g.FillPath(&locBg, &locPath);
-        g.DrawPath(&locPen, &locPath);
-
-        g.DrawString(e.location.c_str(), -1, m_gpCardBadge.get(), locRc, &sfCenter, &textSecBr);
-        badgeX += locW + dpf(8.0f);
+        g.MeasureString(e.location.c_str(), -1, m_gpSmall.get(), Gdiplus::PointF(0.0f, 0.0f), &locBounds);
+        checkWrapHeader(locBounds.Width);
+        g.DrawString(e.location.c_str(), -1, m_gpSmall.get(),
+                     Gdiplus::PointF(badgeX, curCardY + dpf(2.0f)), &textMutedBr);
+        badgeX += locBounds.Width + dpf(8.0f);
     }
 
-    // Active badge
+    // Active system profile badge (semantic green reserved strictly for active/verified/matched)
     if (e.is_active) {
         Gdiplus::RectF actBounds;
-        g.MeasureString(L"Активен в системе", -1, m_gpCardBadge.get(), Gdiplus::PointF(0.0f, 0.0f), &sfCenter, &actBounds);
-        float actW = actBounds.Width + dpf(18.0f);
-        checkWrapBadge(actW);
+        g.MeasureString(L"Активен", -1, m_gpSmall.get(), Gdiplus::PointF(0.0f, 0.0f), &sfCenter, &actBounds);
+        float actW = std::ceil(actBounds.Width) + dpf(16.0f);
+        float actH = dpf(20.0f);
+        checkWrapHeader(actW);
 
-        Gdiplus::RectF actRc(badgeX, curCardY, actW, badgeH);
+        Gdiplus::RectF actRc(badgeX, curCardY, actW, actH);
         Gdiplus::GraphicsPath actPath;
-        AddRoundedRect(actPath, actRc, dpf(4.5f));
-        Gdiplus::SolidBrush actBg(Gdiplus::Color(45, 34, 197, 94));
-        Gdiplus::Pen actPen(Gdiplus::Color(140, 34, 197, 94), 1.0f);
+        AddRoundedRect(actPath, actRc, tagRadius);
+        Gdiplus::SolidBrush actBg(ToGdip(pal.accentGreen, m_isDarkMode ? 28 : 22));
+        Gdiplus::Pen actPen(ToGdip(pal.accentGreen, m_isDarkMode ? 90 : 80), UiMetrics::HAIRLINE_PX);
         g.FillPath(&actBg, &actPath);
         g.DrawPath(&actPen, &actPath);
 
-        Gdiplus::SolidBrush actText(Gdiplus::Color(255, 34, 197, 94));
-        g.DrawString(L"Активен в системе", -1, m_gpCardBadge.get(), actRc, &sfCenter, &actText);
+        Gdiplus::SolidBrush actText(ToGdip(pal.accentGreen));
+        g.DrawString(L"Активен", -1, m_gpSmall.get(), actRc, &sfCenter, &actText);
     }
 
-    curCardY += headerStepY;
+    curCardY += headerRowH + dpf(8.0f);
 
-    // 3. Addresses: IPv4, DoH
-    std::wstring addrStr = L"IPv4: " + e.primary_ipv4;
-    if (!e.secondary_ipv4.empty()) addrStr += L", " + e.secondary_ipv4;
-    if (e.ip_pool.size() > 2) {
-        addrStr += L"  [Пул: " + std::to_wstring(e.ip_pool.size()) + L" IP]";
-    }
-    if (!e.doh_template.empty()) addrStr += L"   |   DoH: " + e.doh_template;
-
-    Gdiplus::StringFormat sfAddr;
-    sfAddr.SetTrimming(Gdiplus::StringTrimmingWord);
-    float maxAddrW = std::max(dpf(120.0f), static_cast<float>(width) - dpf(36.0f));
+    // 4. Tabular monospace endpoints: IPv4, pool count, DoH template
+    const float contentW = std::max(dpf(120.0f), static_cast<float>(width) - 2.0f * pad);
+    std::wstring addrStr = format_endpoints_line(e);
+    Gdiplus::StringFormat sfWrap;
+    sfWrap.SetTrimming(Gdiplus::StringTrimmingWord);
     Gdiplus::RectF addrMeasured;
-    g.MeasureString(addrStr.c_str(), -1, m_gpCardSub.get(), Gdiplus::SizeF(maxAddrW, 0.0f), &sfAddr, &addrMeasured);
+    g.MeasureString(addrStr.c_str(), -1, m_gpMono.get(), Gdiplus::SizeF(contentW, 0.0f), &sfWrap, &addrMeasured);
     float addrH = std::max(dpf(20.0f), std::ceil(addrMeasured.Height));
-    Gdiplus::RectF addrRect(curCardX, curCardY, maxAddrW, addrH);
-    g.DrawString(addrStr.c_str(), -1, m_gpCardSub.get(), addrRect, &sfAddr, &textSecBr);
-    curCardY += addrH + dpf(2.0f);
+    Gdiplus::RectF addrRect(pad, curCardY, contentW, addrH);
+    g.DrawString(addrStr.c_str(), -1, m_gpMono.get(), addrRect, &sfWrap, &textSecBr);
+    curCardY += addrH + dpf(4.0f);
 
+    // 5. Verified live telemetry row (6px flat semantic dot + tabular mono мс)
     if (e.is_verified) {
-        std::wstring statStr;
         Gdiplus::Color statColor;
-        if (e.udp_alive && e.ping_ms > 0) {
-            statStr = L"Статус: UDP " + std::to_wstring(e.ping_ms) + L" ms";
-            if (!e.doh_status.empty()) {
-                statStr += L"   |   " + e.doh_status;
-            }
-            statColor = Gdiplus::Color(255, GetRValue(pal.accentGreen), GetGValue(pal.accentGreen), GetBValue(pal.accentGreen));
-        } else if (e.doh_working) {
-            int dohMs = (e.doh_latency_ms > 0) ? e.doh_latency_ms : e.ping_ms;
-            if (dohMs > 0) {
-                statStr = L"Статус: DoH OK (только шифрованный DoH, " + std::to_wstring(dohMs) + L" мс)";
-            } else {
-                statStr = L"Статус: DoH OK (только шифрованный DoH)";
-            }
-            statColor = Gdiplus::Color(255, GetRValue(pal.accentGreen), GetGValue(pal.accentGreen), GetBValue(pal.accentGreen));
-        } else {
-            statStr = L"Статус: UDP тайм-аут";
-            if (!e.doh_status.empty()) {
-                statStr += L"   |   " + e.doh_status;
-            }
-            statColor = Gdiplus::Color(255, GetRValue(pal.accentRed), GetGValue(pal.accentRed), GetBValue(pal.accentRed));
-        }
+        std::wstring statStr = format_verified_line(e, pal, statColor);
+        float dotDia = dpf(static_cast<float>(UiMetrics::STATUS_DOT));
         Gdiplus::SolidBrush statBr(statColor);
-        g.DrawString(statStr.c_str(), -1, m_gpCardBadge.get(), Gdiplus::PointF(curCardX, curCardY), &statBr);
-        curCardY += dpf(18.0f);
+        g.FillEllipse(&statBr, pad, curCardY + (dpf(16.0f) - dotDia) * 0.5f, dotDia, dotDia);
+        g.DrawString(statStr.c_str(), -1, m_gpMonoSmall.get(),
+                     Gdiplus::PointF(pad + dpf(12.0f), curCardY), &statBr);
+        curCardY += dpf(20.0f);
     }
 
-    // Description line
-    Gdiplus::StringFormat sfDesc;
-    sfDesc.SetTrimming(Gdiplus::StringTrimmingWord);
-    float maxDescW = std::max(dpf(120.0f), static_cast<float>(width) - dpf(36.0f));
+    // 6. Concise description
     Gdiplus::RectF descMeasured;
-    g.MeasureString(e.description.c_str(), -1, m_gpCardSub.get(), Gdiplus::SizeF(maxDescW, 0.0f), &sfDesc, &descMeasured);
-    float descH = std::max(dpf(18.0f), std::ceil(descMeasured.Height));
-    Gdiplus::RectF descRect(curCardX, curCardY, maxDescW, descH);
-    g.DrawString(e.description.c_str(), -1, m_gpCardSub.get(), descRect, &sfDesc, &textMutedBr);
-    curCardY += descH + dpf(8.0f);
+    g.MeasureString(e.description.c_str(), -1, m_gpSmall.get(), Gdiplus::SizeF(contentW, 0.0f), &sfWrap, &descMeasured);
+    float descH = std::max(dpf(16.0f), std::ceil(descMeasured.Height));
+    Gdiplus::RectF descRect(pad, curCardY, contentW, descH);
+    g.DrawString(e.description.c_str(), -1, m_gpSmall.get(), descRect, &sfWrap, &textMutedBr);
+    curCardY += descH + dpf(12.0f);
 
-    // Separator line inside card
-    Gdiplus::Pen sepPen(Gdiplus::Color(70, GetRValue(pal.separator), GetGValue(pal.separator), GetBValue(pal.separator)), 1.0f);
-    g.DrawLine(&sepPen, curCardX, curCardY, static_cast<float>(width) - dpf(16.0f), curCardY);
-    curCardY += dpf(10.0f);
+    // 7. Quiet 8% hairline divider
+    Gdiplus::Pen sepPen(HairlineGdipColor(pal), UiMetrics::HAIRLINE_PX);
+    g.DrawLine(&sepPen, pad, curCardY, static_cast<float>(width) - pad, curCardY);
+    curCardY += dpf(12.0f);
 
-    // 4. Categorized Service Tags
+    // 8. Categorized service chips (aligned 148px label column, quiet neutral chips, green strictly on search match)
     std::wstring searchLower = m_searchQuery;
     std::transform(searchLower.begin(), searchLower.end(), searchLower.begin(), [](wchar_t ch) { return static_cast<wchar_t>(std::towlower(ch)); });
 
-    float maxRowW = std::max(dpf(160.0f), static_cast<float>(width) - dpf(24.0f));
-    float chipRowStep = dpf(27.0f);
-    float catBottomStep = dpf(29.0f);
-    float chipH = dpf(22.0f);
+    const float maxRowRight = std::max(dpf(160.0f), static_cast<float>(width) - pad);
+    const float chipH       = dpf(24.0f);
+    const float chipGapX    = dpf(4.0f);
+    const float chipGapY    = dpf(4.0f);
+    const float chipRowStep = chipH + chipGapY;
+    const float catGapY     = dpf(8.0f);
+    const float gridStep    = dpf(4.0f);
 
-    for (const auto& cat : e.categories) {
-        std::wstring catTitle = cat.name + L":";
-        g.DrawString(catTitle.c_str(), -1, m_gpCardCatHeader.get(), Gdiplus::PointF(curCardX, curCardY + dpf(3.0f)), &textPriBr);
+    for (size_t ci = 0; ci < e.categories.size(); ++ci) {
+        const auto& cat = e.categories[ci];
+        g.DrawString(cat.name.c_str(), -1, m_gpSmall.get(), Gdiplus::PointF(pad, curCardY + dpf(4.0f)), &textMutedBr);
 
-        Gdiplus::RectF catTitleBounds;
-        g.MeasureString(catTitle.c_str(), -1, m_gpCardCatHeader.get(), Gdiplus::PointF(0.0f, 0.0f), &catTitleBounds);
-        float indentX = curCardX + dpf(152.0f);
-        if (curCardX + catTitleBounds.Width + dpf(10.0f) > indentX) {
-            indentX = curCardX + catTitleBounds.Width + dpf(10.0f);
+        Gdiplus::RectF catBounds;
+        g.MeasureString(cat.name.c_str(), -1, m_gpSmall.get(), Gdiplus::PointF(0.0f, 0.0f), &catBounds);
+        float indentX = pad + dpf(148.0f);
+        float neededLeft = catBounds.Width + dpf(12.0f);
+        if (pad + neededLeft > indentX) {
+            indentX = pad + std::ceil(neededLeft / gridStep) * gridStep;
         }
-        if (indentX > maxRowW - dpf(80.0f)) {
-            curCardY += dpf(22.0f);
-            indentX = curCardX;
+        if (indentX > maxRowRight - dpf(80.0f)) {
+            curCardY += dpf(20.0f);
+            indentX = pad;
         }
 
         float chipX = indentX;
@@ -1971,10 +2091,10 @@ void SmartDnsDialog::draw_card_item(Gdiplus::Graphics& g, size_t index, int y, i
 
         for (const auto& svc : cat.services) {
             Gdiplus::RectF svcBounds;
-            g.MeasureString(svc.c_str(), -1, m_gpCardTag.get(), Gdiplus::PointF(0.0f, 0.0f), &sfCenter, &svcBounds);
-            float chipW = svcBounds.Width + dpf(20.0f);
+            g.MeasureString(svc.c_str(), -1, m_gpSmall.get(), Gdiplus::PointF(0.0f, 0.0f), &sfCenter, &svcBounds);
+            float chipW = std::ceil(svcBounds.Width) + dpf(16.0f);
 
-            if (chipX > indentX && chipX + chipW > maxRowW) {
+            if (chipX > indentX && chipX + chipW > maxRowRight) {
                 chipX = indentX;
                 chipY += chipRowStep;
             }
@@ -1990,30 +2110,33 @@ void SmartDnsDialog::draw_card_item(Gdiplus::Graphics& g, size_t index, int y, i
 
             Gdiplus::RectF chipRc(chipX, chipY, chipW, chipH);
             Gdiplus::GraphicsPath chipPath;
-            AddRoundedRect(chipPath, chipRc, dpf(4.0f));
+            AddRoundedRect(chipPath, chipRc, tagRadius);
 
             Gdiplus::Color chipBg = isMatched
-                ? Gdiplus::Color(60, 34, 197, 94)
-                : (m_isDarkMode ? Gdiplus::Color(255, 34, 40, 52) : Gdiplus::Color(255, 240, 244, 250));
+                ? ToGdip(pal.accentGreen, m_isDarkMode ? 32 : 24)
+                : ToGdip(pal.textPrimary,
+                         m_uiStyle == UiStyle::LiquidGlass ? (m_isDarkMode ? 14 : 10) : (m_isDarkMode ? 10 : 9));
             Gdiplus::Color chipBorder = isMatched
-                ? Gdiplus::Color(160, 34, 197, 94)
-                : (m_isDarkMode ? Gdiplus::Color(255, 55, 65, 82) : Gdiplus::Color(255, 210, 220, 232));
+                ? ToGdip(pal.accentGreen, m_isDarkMode ? 105 : 95)
+                : (m_uiStyle == UiStyle::LiquidGlass
+                    ? ToGdip(pal.textPrimary, m_isDarkMode ? 32 : 24)
+                    : HairlineGdipColor(pal));
             Gdiplus::Color chipTextColor = isMatched
-                ? Gdiplus::Color(255, 34, 197, 94)
-                : Gdiplus::Color(255, GetRValue(pal.textPrimary), GetGValue(pal.textPrimary), GetBValue(pal.textPrimary));
+                ? ToGdip(pal.accentGreen)
+                : ToGdip(pal.textSecondary);
 
             Gdiplus::SolidBrush chipBgBr(chipBg);
-            Gdiplus::Pen chipPen(chipBorder, 1.0f);
+            Gdiplus::Pen chipPen(chipBorder, UiMetrics::HAIRLINE_PX);
             g.FillPath(&chipBgBr, &chipPath);
             g.DrawPath(&chipPen, &chipPath);
 
             Gdiplus::SolidBrush chipTextBr(chipTextColor);
-            g.DrawString(svc.c_str(), -1, m_gpCardTag.get(), chipRc, &sfCenter, &chipTextBr);
+            g.DrawString(svc.c_str(), -1, m_gpSmall.get(), chipRc, &sfCenter, &chipTextBr);
 
-            chipX += chipW + dpf(6.0f);
+            chipX += chipW + chipGapX;
         }
 
-        curCardY = chipY + catBottomStep;
+        curCardY = chipY + chipH + ((ci + 1 < e.categories.size()) ? catGapY : 0.0f);
     }
 }
 
@@ -2082,11 +2205,11 @@ LRESULT SmartDnsDialog::handle_message(HWND hWnd, UINT uMsg, WPARAM wParam, LPAR
         if (m_isVerifying.load(std::memory_order_acquire)) {
             size_t completed = static_cast<size_t>(wParam);
             size_t total = static_cast<size_t>(lParam);
-            m_statusText = L"Проверка SmartDNS и тестирование DoH (" +
-                           std::to_wstring(completed) + L" из " + std::to_wstring(total) + L")...";
+            m_statusText = L"Проверка IP и DoH \u00B7 " +
+                           std::to_wstring(completed) + L" из " + std::to_wstring(total);
             RECT rcClient{};
             GetClientRect(hWnd, &rcClient);
-            RECT rcStatus = { 0, dp(116), rcClient.right, dp(148) };
+            RECT rcStatus = { 0, dp(STATUS_TEXT_Y - UiMetrics::SPACE_4), rcClient.right, dp(LIST_TOP_Y) };
             InvalidateRect(hWnd, &rcStatus, FALSE);
         }
         return 0;
@@ -2150,7 +2273,7 @@ LRESULT SmartDnsDialog::handle_message(HWND hWnd, UINT uMsg, WPARAM wParam, LPAR
                                 if (oldPri != newPri) {
                                     pendingChanges.push_back({ *optProfile, r });
                                     changesMsg += e.name + L": " + QuickDns::Encoding::utf8_to_wide(oldPri) +
-                                                  L" -> " + QuickDns::Encoding::utf8_to_wide(newPri) + L"\n";
+                                                  L" \u2192 " + QuickDns::Encoding::utf8_to_wide(newPri) + L"\n";
                                 }
                             }
                         }
@@ -2212,14 +2335,14 @@ LRESULT SmartDnsDialog::handle_message(HWND hWnd, UINT uMsg, WPARAM wParam, LPAR
                 }
             }
 
-            m_statusText = L"Проверка завершена. Обновлено IP провайдеров: " + std::to_wstring(appliedCount);
+            m_statusText = L"Проверка завершена \u00B7 обновлено профилей: " + std::to_wstring(appliedCount);
             recalculate_item_layouts();
             update_action_buttons_state();
         }
 
         if (m_hBtnVerify && IsWindow(m_hBtnVerify)) {
             EnableWindow(m_hBtnVerify, TRUE);
-            SetWindowTextW(m_hBtnVerify, L"Обновить IP и DoH");
+            SetWindowTextW(m_hBtnVerify, L"Проверить IP и DoH");
             InvalidateRect(m_hBtnVerify, nullptr, FALSE);
         }
         if (m_hListWnd && IsWindow(m_hListWnd)) {
@@ -2233,7 +2356,7 @@ LRESULT SmartDnsDialog::handle_message(HWND hWnd, UINT uMsg, WPARAM wParam, LPAR
 
     case WM_GETMINMAXINFO: {
         auto* pMMI = reinterpret_cast<MINMAXINFO*>(lParam);
-        RECT rcMin = { 0, 0, dp(760), dp(560) };
+        RECT rcMin = { 0, 0, dp(MIN_CLIENT_WIDTH), dp(MIN_CLIENT_HEIGHT) };
         adjust_window_rect_for_dpi(&rcMin, GetWindowLongW(hWnd, GWL_STYLE), FALSE, GetWindowLongW(hWnd, GWL_EXSTYLE), m_dpi);
         int minW = rcMin.right - rcMin.left;
         int minH = rcMin.bottom - rcMin.top;
@@ -2311,58 +2434,67 @@ LRESULT SmartDnsDialog::handle_message(HWND hWnd, UINT uMsg, WPARAM wParam, LPAR
         }
         HGDIOBJ oldBmp = SelectObject(hdcMem, hbmMem);
 
-        auto pal = GetPalette(m_isDarkMode);
-        HBRUSH hbrBg = CreateSolidBrush(pal.bg);
-        FillRect(hdcMem, &rc, hbrBg);
-        DeleteObject(hbrBg);
+        auto pal = GetPalette(m_isDarkMode, m_uiStyle);
 
-        if (m_gpHeaderTitle && m_gpHeaderSub && m_gpHeaderLbl && m_gpHeaderStatus) {
+        {
             Gdiplus::Graphics g(hdcMem);
             g.SetSmoothingMode(Gdiplus::SmoothingModeAntiAlias);
             g.SetPixelOffsetMode(Gdiplus::PixelOffsetModeHalf);
             g.SetTextRenderingHint(Gdiplus::TextRenderingHintClearTypeGridFit);
 
-            Gdiplus::SolidBrush brPri(Gdiplus::Color(255, GetRValue(pal.textPrimary), GetGValue(pal.textPrimary), GetBValue(pal.textPrimary)));
-            Gdiplus::SolidBrush brSec(Gdiplus::Color(255, GetRValue(pal.textSecondary), GetGValue(pal.textSecondary), GetBValue(pal.textSecondary)));
-            Gdiplus::SolidBrush brMuted(Gdiplus::Color(255, GetRValue(pal.textMuted), GetGValue(pal.textMuted), GetBValue(pal.textMuted)));
+            PaintWindowCanvas(g, rc, pal, m_isDarkMode, m_uiStyle);
 
-            int marginX = dp(20);
-            g.DrawString(L"Каталог SmartDNS и разблокируемые сервисы", -1, m_gpHeaderTitle.get(),
-                Gdiplus::PointF(static_cast<float>(marginX), dpf(14.0f)), &brPri);
+            if (m_gpTitle && m_gpSmall) {
+                Gdiplus::SolidBrush brPri(ToGdip(pal.textPrimary));
+                Gdiplus::SolidBrush brSec(ToGdip(pal.textSecondary));
+                Gdiplus::SolidBrush brMuted(ToGdip(pal.textMuted));
 
-            Gdiplus::StringFormat sfSub;
-            sfSub.SetTrimming(Gdiplus::StringTrimmingWord);
-            Gdiplus::RectF rcSub(static_cast<float>(marginX), dpf(40.0f),
-                static_cast<float>(std::max(dp(100), w - 2 * marginX)), dpf(38.0f));
-            g.DrawString(L"Серверы с автоматическим проксированием для доступа к зарубежным нейросетям, музыке и сайтам без VPN.",
-                -1, m_gpHeaderSub.get(), rcSub, &sfSub, &brSec);
+                int marginX = dp(UiMetrics::MARGIN_DIALOG);
+                g.DrawString(L"Серверы SmartDNS", -1, m_gpTitle.get(),
+                    Gdiplus::PointF(static_cast<float>(marginX), dpf(static_cast<float>(HEADER_TOP_Y))), &brPri);
 
-            g.DrawString(L"Поиск сервиса:", -1, m_gpHeaderLbl.get(),
-                Gdiplus::PointF(static_cast<float>(marginX), dpf(88.0f)), &brPri);
+                Gdiplus::StringFormat sfSub;
+                sfSub.SetTrimming(Gdiplus::StringTrimmingEllipsisCharacter);
+                Gdiplus::RectF rcSub(static_cast<float>(marginX), dpf(static_cast<float>(HEADER_SUB_Y)),
+                    static_cast<float>(std::max(dp(100), w - 2 * marginX)), dpf(24.0f));
+                g.DrawString(L"Прямой доступ к зарубежным ИИ-сервисам, медиа и инструментам разработки без VPN",
+                    -1, m_gpSmall.get(), rcSub, &sfSub, &brSec);
 
-            int searchBoxX = marginX + dp(154);
-            int searchBoxY = dp(82);
-            int searchBoxW = std::max(dp(120), (w - 2 * marginX) - dp(154));
-            int searchBoxH = dp(32);
+                RECT rcSearch = get_search_box_rect();
+                Gdiplus::RectF sbRect(
+                    static_cast<float>(rcSearch.left) + 0.5f,
+                    static_cast<float>(rcSearch.top) + 0.5f,
+                    static_cast<float>(rcSearch.right - rcSearch.left) - 1.0f,
+                    static_cast<float>(rcSearch.bottom - rcSearch.top) - 1.0f);
+                float sbRadius = dpf(ControlRadius(m_uiStyle));
 
-            Gdiplus::GraphicsPath sbPath;
-            AddRoundedRect(sbPath,
-                Gdiplus::RectF(static_cast<float>(searchBoxX) + 0.5f, static_cast<float>(searchBoxY) + 0.5f,
-                               static_cast<float>(searchBoxW) - 1.0f, static_cast<float>(searchBoxH) - 1.0f),
-                dpf(6.0f));
-            Gdiplus::SolidBrush sbBg(Gdiplus::Color(255, GetRValue(pal.cardBg), GetGValue(pal.cardBg), GetBValue(pal.cardBg)));
-            g.FillPath(&sbBg, &sbPath);
+                // Draw search bar surface at resting fill so opaque EDIT child stays harmonized without seams
+                DrawControlSurface(g, sbRect, sbRadius, pal, m_isDarkMode, m_uiStyle,
+                                   false, false, false, false, 0.0f, dpf(1.0f));
 
-            bool isSearchActive = (m_searchEditFocused || m_searchEditHovered);
-            COLORREF sbBorderCol = isSearchActive
-                ? (m_isDarkMode ? RGB(96, 165, 250) : RGB(37, 99, 235))
-                : pal.cardBorder;
-            float sbBorderWidth = isSearchActive ? 1.5f : 1.0f;
-            Gdiplus::Pen sbBorderPen(Gdiplus::Color(255, GetRValue(sbBorderCol), GetGValue(sbBorderCol), GetBValue(sbBorderCol)), sbBorderWidth);
-            g.DrawPath(&sbBorderPen, &sbPath);
+                if (m_searchEditFocused) {
+                    DrawFocusRing(g, pal, sbRect, sbRadius, dpf(1.0f));
+                } else if (m_searchEditHovered) {
+                    Gdiplus::GraphicsPath sbPath;
+                    AddRoundedRect(sbPath, sbRect, sbRadius);
+                    Gdiplus::Pen sbHoverPen(
+                        ToGdip(pal.textPrimary, m_uiStyle == UiStyle::LiquidGlass ? (m_isDarkMode ? 52 : 38) : 36),
+                        UiMetrics::HAIRLINE_PX * dpf(1.0f));
+                    g.DrawPath(&sbHoverPen, &sbPath);
+                }
 
-            g.DrawString(m_statusText.c_str(), -1, m_gpHeaderStatus.get(),
-                Gdiplus::PointF(static_cast<float>(marginX), dpf(122.0f)), &brMuted);
+                // 16px vector search magnifier icon inside left of search bar
+                float iconSize = dpf(static_cast<float>(UiMetrics::ICON_SIZE));
+                float iconX = static_cast<float>(rcSearch.left) + dpf(static_cast<float>(UiMetrics::SPACE_12));
+                float iconY = static_cast<float>(rcSearch.top) +
+                              (static_cast<float>(rcSearch.bottom - rcSearch.top) - iconSize) * 0.5f;
+                draw_search_icon(g, iconX, iconY, iconSize,
+                                 ToGdip(m_searchEditFocused ? pal.accentText : pal.textMuted),
+                                 dpf(UiMetrics::ICON_STROKE));
+
+                g.DrawString(m_statusText.c_str(), -1, m_gpSmall.get(),
+                    Gdiplus::PointF(static_cast<float>(marginX), dpf(static_cast<float>(STATUS_TEXT_Y))), &brMuted);
+            }
         }
 
         BitBlt(hdc, 0, 0, w, h, hdcMem, 0, 0, SRCCOPY);
@@ -2375,7 +2507,7 @@ LRESULT SmartDnsDialog::handle_message(HWND hWnd, UINT uMsg, WPARAM wParam, LPAR
 
     case WM_CTLCOLORSTATIC: {
         HDC hdc = reinterpret_cast<HDC>(wParam);
-        auto pal = GetPalette(m_isDarkMode);
+        auto pal = GetPalette(m_isDarkMode, m_uiStyle);
         SetTextColor(hdc, pal.textPrimary);
         SetBkMode(hdc, TRANSPARENT);
         return reinterpret_cast<INT_PTR>(m_hbrBg);
@@ -2383,11 +2515,11 @@ LRESULT SmartDnsDialog::handle_message(HWND hWnd, UINT uMsg, WPARAM wParam, LPAR
 
     case WM_CTLCOLOREDIT: {
         HDC hdcEdit = reinterpret_cast<HDC>(wParam);
-        auto pal = GetPalette(m_isDarkMode);
+        auto pal = GetPalette(m_isDarkMode, m_uiStyle);
         SetBkMode(hdcEdit, OPAQUE);
         SetTextColor(hdcEdit, pal.textPrimary);
-        SetBkColor(hdcEdit, pal.cardBg);
-        return reinterpret_cast<INT_PTR>(m_hbrCard);
+        SetBkColor(hdcEdit, pal.btnUtilBg);
+        return reinterpret_cast<INT_PTR>(m_hbrInput);
     }
 
     case WM_CLOSE: {
@@ -2427,6 +2559,18 @@ LRESULT SmartDnsDialog::handle_list_message(HWND hWnd, UINT uMsg, WPARAM wParam,
     case WM_GETDLGCODE:
         return DLGC_WANTARROWS;
 
+    case WM_SETFOCUS: {
+        m_listFocused = true;
+        InvalidateRect(hWnd, nullptr, FALSE);
+        return 0;
+    }
+
+    case WM_KILLFOCUS: {
+        m_listFocused = false;
+        InvalidateRect(hWnd, nullptr, FALSE);
+        return 0;
+    }
+
     case WM_ERASEBKGND:
         return 1;
 
@@ -2451,11 +2595,7 @@ LRESULT SmartDnsDialog::handle_list_message(HWND hWnd, UINT uMsg, WPARAM wParam,
         }
         HGDIOBJ oldBmp = SelectObject(hdcMem, hbmMem);
 
-        auto pal = GetPalette(m_isDarkMode);
-
-        HBRUSH hbrBg = CreateSolidBrush(pal.bg);
-        FillRect(hdcMem, &rc, hbrBg);
-        DeleteObject(hbrBg);
+        auto pal = GetPalette(m_isDarkMode, m_uiStyle);
 
         {
             Gdiplus::Graphics g(hdcMem);
@@ -2463,35 +2603,74 @@ LRESULT SmartDnsDialog::handle_list_message(HWND hWnd, UINT uMsg, WPARAM wParam,
             g.SetPixelOffsetMode(Gdiplus::PixelOffsetModeHalf);
             g.SetTextRenderingHint(Gdiplus::TextRenderingHintClearTypeGridFit);
 
+            // Align list viewport canvas with parent dialog canvas so LiquidGlass has zero seams
+            RECT rcParentClient{};
+            if (m_uiStyle == UiStyle::LiquidGlass && m_hWnd && IsWindow(m_hWnd) &&
+                GetClientRect(m_hWnd, &rcParentClient)) {
+                POINT ptOrigin = { 0, 0 };
+                MapWindowPoints(hWnd, m_hWnd, &ptOrigin, 1);
+                RECT rcCanvas = {
+                    -ptOrigin.x,
+                    -ptOrigin.y,
+                    (rcParentClient.right - rcParentClient.left) - ptOrigin.x,
+                    (rcParentClient.bottom - rcParentClient.top) - ptOrigin.y
+                };
+                PaintWindowCanvas(g, rcCanvas, pal, m_isDarkMode, m_uiStyle);
+            } else {
+                PaintWindowCanvas(g, rc, pal, m_isDarkMode, m_uiStyle);
+            }
+
             int totalItems = static_cast<int>(m_filteredIndices.size());
             int totalContentHeight = m_totalContentHeight;
             bool needScroll = totalContentHeight > h;
             int maxScroll = needScroll ? (totalContentHeight - h) : 0;
             m_scrollOffset = std::clamp(m_scrollOffset, 0, maxScroll);
 
-            int scrollBarW = dp(7);
-            int scrollBarMarginRight = dp(4);
-            int scrollReserve = dp(17);
+            int scrollBarW = dp(UiMetrics::SCROLL_THUMB);
+            int scrollBarMarginRight = dp(SCROLL_MARGIN_RIGHT);
+            int scrollReserve = dp(UiMetrics::SCROLL_RESERVE);
             int itemW = needScroll ? std::max(dp(160), w - scrollReserve) : w;
 
-            for (int i = 0; i < totalItems; ++i) {
-                int itemH = (i < static_cast<int>(m_itemHeights.size())) ? m_itemHeights[static_cast<size_t>(i)] : dp(205);
-                int y = (i < static_cast<int>(m_itemYPositions.size())) ? (m_itemYPositions[static_cast<size_t>(i)] - m_scrollOffset) : (i * dp(215) - m_scrollOffset);
-                if (y + itemH < 0 || y > h) continue;
+            if (totalItems == 0) {
+                // Calm centered empty search state
+                if (m_gpBody && m_gpSmall) {
+                    Gdiplus::StringFormat sfCenter(Gdiplus::StringFormat::GenericTypographic());
+                    sfCenter.SetAlignment(Gdiplus::StringAlignmentCenter);
+                    sfCenter.SetLineAlignment(Gdiplus::StringAlignmentCenter);
 
-                bool isSelected = (i == m_selectedIndex);
-                bool isHovered = (i == m_hoveredIndex);
-                draw_card_item(g, static_cast<size_t>(i), y, itemW, itemH, isSelected, isHovered);
+                    float centerY = static_cast<float>(h) * 0.42f;
+                    Gdiplus::SolidBrush brSec(ToGdip(pal.textSecondary));
+                    Gdiplus::SolidBrush brMuted(ToGdip(pal.textMuted));
+
+                    Gdiplus::RectF rcTitle(0.0f, centerY - dpf(16.0f), static_cast<float>(w), dpf(24.0f));
+                    g.DrawString(L"Ничего не найдено", -1, m_gpBody.get(), rcTitle, &sfCenter, &brSec);
+
+                    Gdiplus::RectF rcHint(dpf(24.0f), centerY + dpf(12.0f),
+                                          std::max(dpf(120.0f), static_cast<float>(w) - dpf(48.0f)), dpf(20.0f));
+                    g.DrawString(L"Попробуйте другой запрос, например ChatGPT, Discord или Spotify",
+                                 -1, m_gpSmall.get(), rcHint, &sfCenter, &brMuted);
+                }
+            } else {
+                for (int i = 0; i < totalItems; ++i) {
+                    int itemH = (i < static_cast<int>(m_itemHeights.size())) ? m_itemHeights[static_cast<size_t>(i)] : dp(200);
+                    int y = (i < static_cast<int>(m_itemYPositions.size())) ? (m_itemYPositions[static_cast<size_t>(i)] - m_scrollOffset) : (i * dp(212) - m_scrollOffset);
+                    if (y + itemH < 0 || y > h) continue;
+
+                    bool isSelected = (i == m_selectedIndex);
+                    bool isHovered = (i == m_hoveredIndex);
+                    draw_card_item(g, static_cast<size_t>(i), y, itemW, itemH, isSelected, isHovered);
+                }
             }
 
             if (needScroll) {
                 float sbX = static_cast<float>(w - scrollBarMarginRight - scrollBarW);
-                float sbY = dpf(4.0f);
-                float sbH = std::max(dpf(20.0f), static_cast<float>(h) - dpf(8.0f));
+                float sbY = dpf(static_cast<float>(UiMetrics::SPACE_4));
+                float sbH = std::max(dpf(20.0f), static_cast<float>(h) - dpf(static_cast<float>(UiMetrics::SPACE_8)));
+                float sbRadius = dpf(UiMetrics::RADIUS_SCROLL);
 
-                Gdiplus::SolidBrush trackBr(m_isDarkMode ? Gdiplus::Color(25, 255, 255, 255) : Gdiplus::Color(20, 0, 0, 0));
+                Gdiplus::SolidBrush trackBr(HairlineGdipColor(pal, 12));
                 Gdiplus::GraphicsPath trackPath;
-                AddRoundedRect(trackPath, Gdiplus::RectF(sbX, sbY, static_cast<float>(scrollBarW), sbH), dpf(3.5f));
+                AddRoundedRect(trackPath, Gdiplus::RectF(sbX, sbY, static_cast<float>(scrollBarW), sbH), sbRadius);
                 g.FillPath(&trackBr, &trackPath);
 
                 float thumbH = std::max(dpf(36.0f), (static_cast<float>(h) / static_cast<float>(totalContentHeight)) * sbH);
@@ -2499,20 +2678,13 @@ LRESULT SmartDnsDialog::handle_list_message(HWND hWnd, UINT uMsg, WPARAM wParam,
                 float scrollRatio = (maxScroll > 0) ? (static_cast<float>(m_scrollOffset) / static_cast<float>(maxScroll)) : 0.0f;
                 float thumbY = sbY + scrollRatio * (sbH - thumbH);
 
-                Gdiplus::Color thumbColor;
-                if (m_isDarkMode) {
-                    if (m_isDraggingScroll) thumbColor = Gdiplus::Color(255, 120, 140, 175);
-                    else if (m_scrollThumbHovered) thumbColor = Gdiplus::Color(255, 95, 110, 135);
-                    else thumbColor = Gdiplus::Color(255, 65, 75, 95);
-                } else {
-                    if (m_isDraggingScroll) thumbColor = Gdiplus::Color(255, 130, 150, 180);
-                    else if (m_scrollThumbHovered) thumbColor = Gdiplus::Color(255, 160, 175, 195);
-                    else thumbColor = Gdiplus::Color(255, 200, 210, 222);
-                }
+                Gdiplus::Color thumbColor = m_isDraggingScroll
+                    ? ToGdip(pal.textSecondary, 180)
+                    : (m_scrollThumbHovered ? ToGdip(pal.textMuted, 160) : ToGdip(pal.textMuted, 96));
 
                 Gdiplus::SolidBrush thumbBr(thumbColor);
                 Gdiplus::GraphicsPath thumbPath;
-                AddRoundedRect(thumbPath, Gdiplus::RectF(sbX, thumbY, static_cast<float>(scrollBarW), thumbH), dpf(3.5f));
+                AddRoundedRect(thumbPath, Gdiplus::RectF(sbX, thumbY, static_cast<float>(scrollBarW), thumbH), sbRadius);
                 g.FillPath(&thumbBr, &thumbPath);
             }
         }
@@ -2537,11 +2709,11 @@ LRESULT SmartDnsDialog::handle_list_message(HWND hWnd, UINT uMsg, WPARAM wParam,
         int totalContentHeight = m_totalContentHeight;
         bool needScroll = totalContentHeight > h;
         int maxScroll = needScroll ? (totalContentHeight - h) : 0;
-        int scrollReserve = dp(17);
+        int scrollReserve = dp(UiMetrics::SCROLL_RESERVE);
 
         if (m_isDraggingScroll) {
             if (needScroll) {
-                float sbH = std::max(dpf(20.0f), static_cast<float>(h) - dpf(8.0f));
+                float sbH = std::max(dpf(20.0f), static_cast<float>(h) - dpf(static_cast<float>(UiMetrics::SPACE_8)));
                 float thumbH = std::min(sbH, std::max(dpf(36.0f), (static_cast<float>(h) / static_cast<float>(totalContentHeight)) * sbH));
                 float availableTrack = sbH - thumbH;
                 if (availableTrack > 0.0f) {
@@ -2556,12 +2728,13 @@ LRESULT SmartDnsDialog::handle_list_message(HWND hWnd, UINT uMsg, WPARAM wParam,
 
         bool overScrollArea = needScroll && (mx >= (w - scrollReserve));
         if (overScrollArea) {
-            if (m_hoveredIndex != -1) {
+            if (m_hoveredIndex != -1 || m_hoveredLinkIndex != -1) {
                 m_hoveredIndex = -1;
+                m_hoveredLinkIndex = -1;
                 InvalidateRect(hWnd, nullptr, FALSE);
             }
-            float sbY = dpf(4.0f);
-            float sbH = std::max(dpf(20.0f), static_cast<float>(h) - dpf(8.0f));
+            float sbY = dpf(static_cast<float>(UiMetrics::SPACE_4));
+            float sbH = std::max(dpf(20.0f), static_cast<float>(h) - dpf(static_cast<float>(UiMetrics::SPACE_8)));
             float thumbH = std::min(sbH, std::max(dpf(36.0f), (static_cast<float>(h) / static_cast<float>(totalContentHeight)) * sbH));
             float scrollRatio = (maxScroll > 0) ? (static_cast<float>(m_scrollOffset) / static_cast<float>(maxScroll)) : 0.0f;
             float thumbY = sbY + scrollRatio * (sbH - thumbH);
@@ -2572,19 +2745,34 @@ LRESULT SmartDnsDialog::handle_list_message(HWND hWnd, UINT uMsg, WPARAM wParam,
                 InvalidateRect(hWnd, nullptr, FALSE);
             }
         } else {
+            bool needRepaint = false;
             if (m_scrollThumbHovered) {
                 m_scrollThumbHovered = false;
-                InvalidateRect(hWnd, nullptr, FALSE);
+                needRepaint = true;
             }
-            int dummyY = 0;
-            int idx = get_item_at_point(my, dummyY);
-            if (idx >= 0 && idx < totalItems) {
-                if (idx != m_hoveredIndex) {
-                    m_hoveredIndex = idx;
-                    InvalidateRect(hWnd, nullptr, FALSE);
+            int cardY = 0;
+            int idx = get_item_at_point(my, cardY);
+            int newHoverIdx = (idx >= 0 && idx < totalItems) ? idx : -1;
+            int newLinkIdx = -1;
+
+            if (newHoverIdx >= 0) {
+                const auto& entry = m_allEntries[m_filteredIndices[static_cast<size_t>(newHoverIdx)]];
+                if (has_valid_http_url(entry.website_url)) {
+                    int itemW = needScroll ? std::max(dp(160), w - scrollReserve) : w;
+                    Gdiplus::RectF linkRc = get_website_link_rect(itemW, cardY);
+                    if (mx >= linkRc.X && mx <= linkRc.GetRight() &&
+                        my >= linkRc.Y && my <= linkRc.GetBottom()) {
+                        newLinkIdx = newHoverIdx;
+                    }
                 }
-            } else if (m_hoveredIndex != -1) {
-                m_hoveredIndex = -1;
+            }
+
+            if (newHoverIdx != m_hoveredIndex || newLinkIdx != m_hoveredLinkIndex) {
+                m_hoveredIndex = newHoverIdx;
+                m_hoveredLinkIndex = newLinkIdx;
+                needRepaint = true;
+            }
+            if (needRepaint) {
                 InvalidateRect(hWnd, nullptr, FALSE);
             }
         }
@@ -2600,6 +2788,7 @@ LRESULT SmartDnsDialog::handle_list_message(HWND hWnd, UINT uMsg, WPARAM wParam,
     case WM_MOUSELEAVE: {
         if (!m_isDraggingScroll) {
             m_hoveredIndex = -1;
+            m_hoveredLinkIndex = -1;
             m_scrollThumbHovered = false;
             InvalidateRect(hWnd, nullptr, FALSE);
         }
@@ -2619,11 +2808,11 @@ LRESULT SmartDnsDialog::handle_list_message(HWND hWnd, UINT uMsg, WPARAM wParam,
         int totalContentHeight = m_totalContentHeight;
         bool needScroll = totalContentHeight > h;
         int maxScroll = needScroll ? (totalContentHeight - h) : 0;
-        int scrollReserve = dp(17);
+        int scrollReserve = dp(UiMetrics::SCROLL_RESERVE);
 
         if (needScroll && mx >= (w - scrollReserve)) {
-            float sbY = dpf(4.0f);
-            float sbH = std::max(dpf(20.0f), static_cast<float>(h) - dpf(8.0f));
+            float sbY = dpf(static_cast<float>(UiMetrics::SPACE_4));
+            float sbH = std::max(dpf(20.0f), static_cast<float>(h) - dpf(static_cast<float>(UiMetrics::SPACE_8)));
             float thumbH = std::min(sbH, std::max(dpf(36.0f), (static_cast<float>(h) / static_cast<float>(totalContentHeight)) * sbH));
             float scrollRatio = (maxScroll > 0) ? (static_cast<float>(m_scrollOffset) / static_cast<float>(maxScroll)) : 0.0f;
             float thumbY = sbY + scrollRatio * (sbH - thumbH);
@@ -2650,21 +2839,12 @@ LRESULT SmartDnsDialog::handle_list_message(HWND hWnd, UINT uMsg, WPARAM wParam,
             InvalidateRect(hWnd, nullptr, FALSE);
 
             const auto& entry = m_allEntries[m_filteredIndices[static_cast<size_t>(idx)]];
-            if (has_valid_http_url(entry.website_url) && m_gpCardLink) {
+            if (has_valid_http_url(entry.website_url)) {
                 int itemW = needScroll ? std::max(dp(160), w - scrollReserve) : w;
-                HDC hdc = GetDC(hWnd);
-                if (hdc) {
-                    Gdiplus::RectF linkRc;
-                    {
-                        Gdiplus::Graphics g(hdc);
-                        g.SetTextRenderingHint(Gdiplus::TextRenderingHintClearTypeGridFit);
-                        linkRc = get_website_pill_rect(g, itemW, cardY);
-                    }
-                    ReleaseDC(hWnd, hdc);
-                    if (mx >= linkRc.X && mx <= linkRc.GetRight() &&
-                        my >= linkRc.Y && my <= linkRc.GetBottom()) {
-                        on_open_website(static_cast<size_t>(idx));
-                    }
+                Gdiplus::RectF linkRc = get_website_link_rect(itemW, cardY);
+                if (mx >= linkRc.X && mx <= linkRc.GetRight() &&
+                    my >= linkRc.Y && my <= linkRc.GetBottom()) {
+                    on_open_website(static_cast<size_t>(idx));
                 }
             }
         }
@@ -2693,28 +2873,19 @@ LRESULT SmartDnsDialog::handle_list_message(HWND hWnd, UINT uMsg, WPARAM wParam,
         int w = rc.right - rc.left;
         int h = rc.bottom - rc.top;
         bool needScroll = m_totalContentHeight > h;
-        int scrollReserve = dp(17);
+        int scrollReserve = dp(UiMetrics::SCROLL_RESERVE);
 
         if (!needScroll || mx < w - scrollReserve) {
             int cardY = 0;
             int idx = get_item_at_point(my, cardY);
             if (idx >= 0 && idx < static_cast<int>(m_filteredIndices.size())) {
                 const auto& entry = m_allEntries[m_filteredIndices[static_cast<size_t>(idx)]];
-                if (has_valid_http_url(entry.website_url) && m_gpCardLink) {
+                if (has_valid_http_url(entry.website_url)) {
                     int itemW = needScroll ? std::max(dp(160), w - scrollReserve) : w;
-                    HDC hdc = GetDC(hWnd);
-                    if (hdc) {
-                        Gdiplus::RectF linkRc;
-                        {
-                            Gdiplus::Graphics g(hdc);
-                            g.SetTextRenderingHint(Gdiplus::TextRenderingHintClearTypeGridFit);
-                            linkRc = get_website_pill_rect(g, itemW, cardY);
-                        }
-                        ReleaseDC(hWnd, hdc);
-                        if (mx >= linkRc.X && mx <= linkRc.GetRight() &&
-                            my >= linkRc.Y && my <= linkRc.GetBottom()) {
-                            return 0;
-                        }
+                    Gdiplus::RectF linkRc = get_website_link_rect(itemW, cardY);
+                    if (mx >= linkRc.X && mx <= linkRc.GetRight() &&
+                        my >= linkRc.Y && my <= linkRc.GetBottom()) {
+                        return 0;
                     }
                 }
                 m_selectedIndex = idx;
@@ -2808,11 +2979,10 @@ LRESULT SmartDnsDialog::handle_list_message(HWND hWnd, UINT uMsg, WPARAM wParam,
         RECT rc{};
         GetClientRect(hWnd, &rc);
         bool needScroll = m_totalContentHeight > (rc.bottom - rc.top);
-        if (needScroll && pt.x >= (rc.right - rc.left - dp(17))) {
-            SetCursor(LoadCursorW(nullptr, IDC_ARROW));
-        } else {
-            SetCursor(LoadCursorW(nullptr, IDC_HAND));
-        }
+        bool overScroll = needScroll && pt.x >= (rc.right - rc.left - dp(UiMetrics::SCROLL_RESERVE));
+        int dummyY = 0;
+        bool overCard = !overScroll && (get_item_at_point(pt.y, dummyY) >= 0);
+        SetCursor(LoadCursorW(nullptr, overCard ? IDC_HAND : IDC_ARROW));
         return TRUE;
     }
 

@@ -63,9 +63,73 @@ int main() {
     const std::filesystem::path tempDir =
         std::filesystem::temp_directory_path(ec) /
         (L"quickdns_test_config_" + std::to_wstring(GetCurrentProcessId()));
+    // 7. ui_style JSON round-trip and invalid value sanitization on load
+    {
+        const std::filesystem::path stylePath = tempDir / L"ui_style_test.json";
+        {
+            ConfigManager cfgStyle(stylePath);
+            TEST_CHECK(cfgStyle.get_ui_style() == "graphite", "Fresh config defaults ui_style to 'graphite'");
+            cfgStyle.set_ui_style("liquid_glass");
+            TEST_CHECK(cfgStyle.save_to_file(), "Saved config with ui_style='liquid_glass'");
+        }
+        {
+            ConfigManager cfgStyleReload(stylePath);
+            TEST_CHECK(cfgStyleReload.get_ui_style() == "liquid_glass",
+                       "Reloaded config preserved ui_style='liquid_glass'");
+            cfgStyleReload.set_ui_style("graphite");
+            TEST_CHECK(cfgStyleReload.save_to_file(), "Saved config switched back to ui_style='graphite'");
+        }
+        {
+            ConfigManager cfgStyleBack(stylePath);
+            TEST_CHECK(cfgStyleBack.get_ui_style() == "graphite",
+                       "Reloaded config preserved ui_style='graphite'");
+        }
+
+        // Inject invalid ui_style directly on disk and verify safe fallback to 'graphite'
+        {
+            std::ifstream in(stylePath, std::ios::in | std::ios::binary);
+            std::string raw((std::istreambuf_iterator<char>(in)), std::istreambuf_iterator<char>());
+            nlohmann::json root = nlohmann::json::parse(raw);
+            root["ui_style"] = "invalid_glass_theme";
+            std::ofstream out(stylePath, std::ios::out | std::ios::binary | std::ios::trunc);
+            out << root.dump(2);
+        }
+        {
+            ConfigManager cfgSanitized(stylePath);
+            TEST_CHECK(cfgSanitized.get_ui_style() == "graphite",
+                       "Invalid on-disk ui_style safely falls back to 'graphite'");
+        }
+    }
+
     std::filesystem::remove_all(tempDir, ec);
     std::filesystem::create_directories(tempDir, ec);
     TEST_CHECK(std::filesystem::exists(tempDir), "Created isolated per-PID temp directory");
+
+    {
+        const auto path = tempDir / L"notifications.json";
+        ConfigManager initial(path);
+        TEST_CHECK(initial.notifications_enabled(), "Notifications enabled by default");
+        initial.set_notifications_enabled(false);
+        TEST_CHECK(!initial.notifications_enabled() && initial.save_to_file(), "Mute notifications immediately and save");
+        ConfigManager muted(path);
+        TEST_CHECK(!muted.notifications_enabled(), "Notifications stay muted on restart");
+        muted.set_theme_mode("light");
+        TEST_CHECK(muted.save_to_file() && !ConfigManager(path).notifications_enabled(),
+                   "Other preferences preserve mute");
+        muted.set_notifications_enabled(true);
+        TEST_CHECK(muted.save_to_file() && ConfigManager(path).notifications_enabled(), "Re-enable notifications");
+
+        nlohmann::json root;
+        std::ifstream(path) >> root;
+        root.erase("notifications_enabled");
+        std::ofstream(path) << root;
+        TEST_CHECK(ConfigManager(path).notifications_enabled(), "Older profiles keep notifications enabled");
+        root["notifications_enabled"] = "invalid";
+        std::ofstream(path) << root;
+        ConfigManager recovered(path);
+        TEST_CHECK(recovered.notifications_enabled() && recovered.get_theme_mode() == "light",
+                   "Invalid notification setting leaves other preferences intact");
+    }
 
     const std::filesystem::path repoRoot = resolve_repo_root();
     const std::filesystem::path testPath = tempDir / L"profiles_main.json";
@@ -209,9 +273,12 @@ int main() {
         TEST_CHECK(fetchedCustom.has_value() && fetchedCustom->is_smart_dns,
                    "Custom profile retrievable with is_smart_dns == true");
 
-        // Theme mode persistence & normalization
+        // Theme mode & UI style persistence & normalization
+        TEST_CHECK(cfg.get_ui_style() == "graphite", "Default ui_style is 'graphite'");
         cfg.set_theme_mode("light");
         TEST_CHECK(cfg.get_theme_mode() == "light", "set_theme_mode('light') sets light theme");
+        cfg.set_ui_style("liquid_glass");
+        TEST_CHECK(cfg.get_ui_style() == "liquid_glass", "set_ui_style('liquid_glass') sets liquid_glass style");
 
         cfg.set_active_profile_id("my_custom");
         bool saved = cfg.save_to_file();
@@ -223,9 +290,12 @@ int main() {
         ConfigManager cfgReloaded(testPath);
         TEST_CHECK(cfgReloaded.get_active_profile_id() == "my_custom", "Reloaded active_profile_id is 'my_custom'");
         TEST_CHECK(cfgReloaded.get_theme_mode() == "light", "Reloaded theme mode persisted as 'light'");
+        TEST_CHECK(cfgReloaded.get_ui_style() == "liquid_glass", "Reloaded ui_style persisted as 'liquid_glass'");
 
         cfgReloaded.set_theme_mode("unexpected_theme_value");
         TEST_CHECK(cfgReloaded.get_theme_mode() == "dark", "Invalid theme string normalizes to 'dark'");
+        cfgReloaded.set_ui_style("unknown_style_value");
+        TEST_CHECK(cfgReloaded.get_ui_style() == "graphite", "Invalid ui_style string normalizes to 'graphite'");
 
         auto custom = cfgReloaded.get_profile_by_id("my_custom");
         TEST_CHECK(custom.has_value(), "Custom profile reloaded from disk");
@@ -330,6 +400,7 @@ int main() {
 
             ConfigManager cfgOld(tempV201Path);
             TEST_CHECK(cfgOld.get_active_profile_id() == "comss", "Migrated v2.0.1 active_profile_id is 'comss'");
+            TEST_CHECK(cfgOld.get_ui_style() == "graphite", "Migrated v2.0.1 missing ui_style defaults safely to 'graphite'");
             auto comss = cfgOld.get_profile_by_id("comss");
             TEST_CHECK(comss.has_value() && comss->primary_ipv4 == "83.220.169.155" && comss->ip_pool.size() >= 3,
                        "Migrated v2.0.1 'comss' populated ip_pool");
@@ -423,6 +494,44 @@ int main() {
                     TEST_CHECK(allMatch, "All fields of res/default_profiles.json match ConfigManager::get_default_presets()");
                 }
             }
+        }
+    }
+
+    // 7. ui_style JSON round-trip and invalid value sanitization on load
+    {
+        const std::filesystem::path stylePath = tempDir / L"ui_style_test.json";
+        {
+            ConfigManager cfgStyle(stylePath);
+            TEST_CHECK(cfgStyle.get_ui_style() == "graphite", "Fresh config defaults ui_style to 'graphite'");
+            cfgStyle.set_ui_style("liquid_glass");
+            TEST_CHECK(cfgStyle.save_to_file(), "Saved config with ui_style='liquid_glass'");
+        }
+        {
+            ConfigManager cfgStyleReload(stylePath);
+            TEST_CHECK(cfgStyleReload.get_ui_style() == "liquid_glass",
+                       "Reloaded config preserved ui_style='liquid_glass'");
+            cfgStyleReload.set_ui_style("graphite");
+            TEST_CHECK(cfgStyleReload.save_to_file(), "Saved config switched back to ui_style='graphite'");
+        }
+        {
+            ConfigManager cfgStyleBack(stylePath);
+            TEST_CHECK(cfgStyleBack.get_ui_style() == "graphite",
+                       "Reloaded config preserved ui_style='graphite'");
+        }
+
+        // Inject invalid ui_style directly on disk and verify safe fallback to 'graphite'
+        {
+            std::ifstream in(stylePath, std::ios::in | std::ios::binary);
+            std::string raw((std::istreambuf_iterator<char>(in)), std::istreambuf_iterator<char>());
+            nlohmann::json root = nlohmann::json::parse(raw);
+            root["ui_style"] = "invalid_glass_theme";
+            std::ofstream out(stylePath, std::ios::out | std::ios::binary | std::ios::trunc);
+            out << root.dump(2);
+        }
+        {
+            ConfigManager cfgSanitized(stylePath);
+            TEST_CHECK(cfgSanitized.get_ui_style() == "graphite",
+                       "Invalid on-disk ui_style safely falls back to 'graphite'");
         }
     }
 

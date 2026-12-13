@@ -436,6 +436,26 @@ void ConfigManager::set_theme_mode(const std::string& theme) {
     m_theme_mode = (theme == "light") ? "light" : "dark";
 }
 
+bool ConfigManager::notifications_enabled() const {
+    std::lock_guard<std::mutex> lock(m_mutex);
+    return m_notifications_enabled;
+}
+
+void ConfigManager::set_notifications_enabled(bool enabled) {
+    std::lock_guard<std::mutex> lock(m_mutex);
+    m_notifications_enabled = enabled;
+}
+
+std::string ConfigManager::get_ui_style() const {
+    std::lock_guard<std::mutex> lock(m_mutex);
+    return m_ui_style;
+}
+
+void ConfigManager::set_ui_style(const std::string& style) {
+    std::lock_guard<std::mutex> lock(m_mutex);
+    m_ui_style = (style == "liquid_glass") ? "liquid_glass" : "graphite";
+}
+
 bool ConfigManager::add_profile(const DnsProfile& profile) {
     std::lock_guard<std::mutex> lock(m_mutex);
     if (profile.id.empty()) {
@@ -835,6 +855,8 @@ bool ConfigManager::save_to_file() {
 
     std::string active_id;
     std::string theme;
+    std::string ui_style;
+    bool notifications;
     std::vector<DnsProfile> profiles_copy;
     std::filesystem::path path;
 
@@ -842,6 +864,8 @@ bool ConfigManager::save_to_file() {
         std::lock_guard<std::mutex> lock(m_mutex);
         active_id = m_active_profile_id;
         theme = m_theme_mode;
+        ui_style = m_ui_style;
+        notifications = m_notifications_enabled;
         profiles_copy = m_profiles;
         path = m_config_path;
     }
@@ -855,6 +879,8 @@ bool ConfigManager::save_to_file() {
         json root;
         root["active_profile_id"] = active_id;
         root["theme"] = theme;
+        root["ui_style"] = ui_style;
+        root["notifications_enabled"] = notifications;
         root["profiles"] = json::array();
         for (const auto& p : profiles_copy) {
             root["profiles"].push_back(p);
@@ -942,6 +968,8 @@ bool ConfigManager::load_from_file() {
             m_profiles = get_default_presets();
             m_active_profile_id = "dhcp";
             m_theme_mode = "dark";
+            m_ui_style = "graphite";
+            m_notifications_enabled = true;
         }
     };
 
@@ -1076,6 +1104,24 @@ bool ConfigManager::load_from_file() {
             }
         } else {
             migrated = true;
+        }
+
+        std::string ui_style = "graphite";
+        if (root.contains("ui_style") && root["ui_style"].is_string()) {
+            std::string raw_style = root["ui_style"].get<std::string>();
+            if (raw_style == "graphite" || raw_style == "liquid_glass") {
+                ui_style = raw_style;
+            } else {
+                migrated = true;
+            }
+        } else {
+            migrated = true;
+        }
+
+        bool notifications = true;
+        if (auto it = root.find("notifications_enabled"); it != root.end()) {
+            if (it->is_boolean()) notifications = it->get<bool>();
+            else migrated = true;
         }
 
         std::vector<DnsProfile> loaded;
@@ -1256,6 +1302,8 @@ bool ConfigManager::load_from_file() {
             m_profiles = std::move(loaded);
             m_active_profile_id = std::move(active_id);
             m_theme_mode = std::move(theme);
+            m_ui_style = std::move(ui_style);
+            m_notifications_enabled = notifications;
         }
 
         if (migrated) {

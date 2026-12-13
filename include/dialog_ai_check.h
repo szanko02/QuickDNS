@@ -29,7 +29,8 @@ public:
         HINSTANCE hInstance,
         const std::vector<DnsProfile>& profiles,
         const std::string& currentActiveId = "",
-        bool isDarkMode = true
+        bool isDarkMode = true,
+        UiStyle uiStyle = UiStyle::Graphite
     );
 
     int dp(int px) const;
@@ -41,7 +42,8 @@ private:
         HINSTANCE hInstance,
         const std::vector<DnsProfile>& profiles,
         const std::string& currentActiveId,
-        bool isDarkMode
+        bool isDarkMode,
+        UiStyle uiStyle = UiStyle::Graphite
     );
     ~AiCheckDialog();
 
@@ -60,6 +62,8 @@ private:
     void update_best_verdict_locked();
     void sort_rows_locked();
 
+    bool can_apply_locked() const;
+    void update_apply_button();
     void on_apply();
     void on_recheck();
     void on_close();
@@ -69,8 +73,19 @@ private:
     LRESULT handle_message(HWND hWnd, UINT uMsg, WPARAM wParam, LPARAM lParam);
     LRESULT handle_list_message(HWND hWnd, UINT uMsg, WPARAM wParam, LPARAM lParam);
 
-    void draw_list_item(Gdiplus::Graphics& g, size_t rowIdx, int y, int width, int height, bool isSelected, bool isHovered);
-    void draw_service_pill(Gdiplus::Graphics& g, const AiServiceCheckResult& svc, float x, float y, float w, float h);
+    struct ColumnLayout {
+        float dotCenterX = 0.0f;
+        float profileLeft = 0.0f;
+        float profileRight = 0.0f;
+        float svcStart = 0.0f;
+        float svcWidth = 0.0f;
+        float totalLeft = 0.0f;
+        float totalRight = 0.0f;
+    };
+
+    ColumnLayout compute_columns(int itemWidth) const;
+    void draw_list_item(Gdiplus::Graphics& g, size_t rowIdx, int y, int width, int height, bool isSelected, bool isHovered, bool listFocused);
+    void draw_service_cell(Gdiplus::Graphics& g, const ColorPalette& pal, const AiServiceCheckResult& svc, float x, float y, float w, float h);
     void draw_custom_button(DRAWITEMSTRUCT* pDis);
     void attach_button_effects(HWND hBtn, UINT_PTR subclassId);
 
@@ -85,28 +100,16 @@ private:
 
     UINT m_dpi = 96;
     bool m_isDarkMode = true;
-    HBRUSH m_hbrBg = nullptr;
-    HBRUSH m_hbrCard = nullptr;
+    UiStyle m_uiStyle = UiStyle::Graphite;
 
     HFONT m_hFontRegular = nullptr;
-    HFONT m_hFontBold = nullptr;
-    HFONT m_hFontHeader = nullptr;
-    HFONT m_hFontMonospace = nullptr;
-    HFONT m_hFontSmall = nullptr;
-    HFONT m_hFontSmallBold = nullptr;
+    HFONT m_hFontSemibold = nullptr;
 
-    std::unique_ptr<Gdiplus::FontFamily> m_gpFontFamily;
-    std::unique_ptr<Gdiplus::FontFamily> m_gpDisplayFamily;
-    std::unique_ptr<Gdiplus::FontFamily> m_gpMonoFamily;
     std::unique_ptr<Gdiplus::Font> m_gpHeaderTitle;
-    std::unique_ptr<Gdiplus::Font> m_gpHeaderSub;
-    std::unique_ptr<Gdiplus::Font> m_gpHeaderBold;
-    std::unique_ptr<Gdiplus::Font> m_gpHeaderCol;
-    std::unique_ptr<Gdiplus::Font> m_gpFontTitle;
-    std::unique_ptr<Gdiplus::Font> m_gpFontSub;
-    std::unique_ptr<Gdiplus::Font> m_gpFontBadge;
-    std::unique_ptr<Gdiplus::Font> m_gpFontPill;
-    std::unique_ptr<Gdiplus::Font> m_gpFontTotal;
+    std::unique_ptr<Gdiplus::Font> m_gpBodySemibold;
+    std::unique_ptr<Gdiplus::Font> m_gpSmall;
+    std::unique_ptr<Gdiplus::Font> m_gpMonoSmall;
+    std::unique_ptr<Gdiplus::Font> m_gpMonoScore;
 
     std::vector<AiCheckRowItem> m_rows;
     std::string m_currentActiveId;

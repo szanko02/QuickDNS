@@ -31,8 +31,18 @@ namespace {
 
     constexpr UINT WM_APP_AI_CHECK_UPDATE = WM_APP + 20;
 
-    constexpr int ROW_HEIGHT_BASE = 50;
-    constexpr int ROW_GAP_BASE    = 6;
+    constexpr int ROW_HEIGHT_BASE = 52;
+    constexpr int ROW_GAP_BASE    = quickdns::UiMetrics::SPACE_4;
+
+    constexpr int HEADER_TITLE_Y  = quickdns::UiMetrics::SPACE_20;                                      // 20
+    constexpr int HEADER_TITLE_H  = quickdns::UiMetrics::SPACE_24;                                      // 24
+    constexpr int HEADER_META_Y   = HEADER_TITLE_Y + HEADER_TITLE_H + quickdns::UiMetrics::LABEL_GAP;   // 48
+    constexpr int HEADER_META_H   = quickdns::UiMetrics::LABEL_H;                                       // 16
+    constexpr int VERDICT_CARD_Y  = HEADER_META_Y + HEADER_META_H + quickdns::UiMetrics::SPACE_12;      // 76
+    constexpr int VERDICT_CARD_H  = 64;
+    constexpr int COL_HEADER_Y    = VERDICT_CARD_Y + VERDICT_CARD_H + quickdns::UiMetrics::GROUP_GAP;   // 156
+    constexpr int COL_HEADER_H    = quickdns::UiMetrics::SPACE_24;                                      // 24
+    constexpr int LIST_TOP_BASE   = COL_HEADER_Y + COL_HEADER_H + quickdns::UiMetrics::LABEL_GAP;       // 184
 
     UINT query_window_dpi(HWND hWnd) {
         using GetDpiForWindowFn = UINT(WINAPI*)(HWND);
@@ -138,14 +148,19 @@ namespace {
                 tme.dwFlags = TME_LEAVE;
                 tme.hwndTrack = hWnd;
                 TrackMouseEvent(&tme);
-                SetTimer(hWnd, 3001, 16, nullptr);
+                SetTimer(hWnd, 3001, quickdns::UiMetrics::ANIM_TICK_MS, nullptr);
             }
             break;
         }
         case WM_MOUSELEAVE: {
             anim->isTracking = false;
             anim->targetHover = 0.0f;
-            SetTimer(hWnd, 3001, 16, nullptr);
+            SetTimer(hWnd, 3001, quickdns::UiMetrics::ANIM_TICK_MS, nullptr);
+            break;
+        }
+        case WM_SETFOCUS:
+        case WM_KILLFOCUS: {
+            InvalidateRect(hWnd, nullptr, FALSE);
             break;
         }
         case WM_LBUTTONDOWN: {
@@ -164,12 +179,9 @@ namespace {
         }
         case WM_TIMER: {
             if (wParam == 3001) {
-                float diff = anim->targetHover - anim->hover;
-                if (std::abs(diff) < 0.02f) {
-                    anim->hover = anim->targetHover;
+                anim->hover = quickdns::EaseOutStep(anim->hover, anim->targetHover);
+                if (anim->hover == anim->targetHover) {
                     KillTimer(hWnd, 3001);
-                } else {
-                    anim->hover += diff * 0.28f;
                 }
                 InvalidateRect(hWnd, nullptr, FALSE);
                 return 0;
@@ -186,6 +198,55 @@ namespace {
         }
 
         return DefSubclassProc(hWnd, uMsg, wParam, lParam);
+    }
+
+    // Paints a child control's background to match the parent dialog's canvas
+    // gradient (zero seams in LiquidGlass, flat pal.bg in Graphite).
+    void paint_child_harmonized_bg(
+        Gdiplus::Graphics& g,
+        HWND hChild,
+        HWND hParent,
+        const RECT& rcChild,
+        const quickdns::ColorPalette& pal,
+        bool isDark,
+        quickdns::UiStyle style)
+    {
+        if (style != quickdns::UiStyle::LiquidGlass ||
+            !hChild || !IsWindow(hChild) ||
+            !hParent || !IsWindow(hParent)) {
+            quickdns::PaintWindowCanvas(g, rcChild, pal, isDark, style);
+            return;
+        }
+
+        RECT rcParent{};
+        GetClientRect(hParent, &rcParent);
+        const int parentH = rcParent.bottom - rcParent.top;
+        const int childW = rcChild.right - rcChild.left;
+        const int childH = rcChild.bottom - rcChild.top;
+        if (parentH <= 0 || childW <= 0 || childH <= 0) {
+            quickdns::PaintWindowCanvas(g, rcChild, pal, isDark, style);
+            return;
+        }
+
+        RECT rcMapped = rcChild;
+        MapWindowPoints(hChild, hParent, reinterpret_cast<LPPOINT>(&rcMapped), 2);
+        const float normTop = static_cast<float>(rcMapped.top) / static_cast<float>(parentH);
+        const float normBot = static_cast<float>(rcMapped.bottom) / static_cast<float>(parentH);
+        const COLORREF colTop = quickdns::SampleCanvasColor(normTop, pal, isDark, style);
+        const COLORREF colBot = quickdns::SampleCanvasColor(normBot, pal, isDark, style);
+
+        const Gdiplus::RectF dst(
+            static_cast<float>(rcChild.left),
+            static_cast<float>(rcChild.top),
+            static_cast<float>(childW),
+            static_cast<float>(childH));
+        Gdiplus::LinearGradientBrush grad(
+            Gdiplus::PointF(dst.X, dst.Y),
+            Gdiplus::PointF(dst.X, dst.GetBottom()),
+            quickdns::ToGdip(colTop),
+            quickdns::ToGdip(colBot));
+        grad.SetWrapMode(Gdiplus::WrapModeTileFlipXY);
+        g.FillRectangle(&grad, dst);
     }
 }
 
@@ -216,9 +277,10 @@ std::optional<std::string> AiCheckDialog::show(
     HINSTANCE hInstance,
     const std::vector<DnsProfile>& profiles,
     const std::string& currentActiveId,
-    bool isDarkMode)
+    bool isDarkMode,
+    UiStyle uiStyle)
 {
-    AiCheckDialog dlg(hParent, hInstance, profiles, currentActiveId, isDarkMode);
+    AiCheckDialog dlg(hParent, hInstance, profiles, currentActiveId, isDarkMode, uiStyle);
     if (!dlg.create_dialog_window()) {
         return std::nullopt;
     }
@@ -271,16 +333,15 @@ AiCheckDialog::AiCheckDialog(
     HINSTANCE hInstance,
     const std::vector<DnsProfile>& profiles,
     const std::string& currentActiveId,
-    bool isDarkMode)
+    bool isDarkMode,
+    UiStyle uiStyle)
     : m_hParent(hParent)
     , m_hInstance(hInstance)
     , m_isDarkMode(isDarkMode)
+    , m_uiStyle(uiStyle)
     , m_currentActiveId(currentActiveId)
 {
     m_dpi = query_window_dpi(m_hParent);
-    auto pal = GetPalette(m_isDarkMode);
-    m_hbrBg = CreateSolidBrush(pal.bg);
-    m_hbrCard = CreateSolidBrush(pal.cardBg);
 
     std::vector<DnsProfile> smartProfiles;
     std::vector<DnsProfile> standardProfiles;
@@ -299,10 +360,10 @@ AiCheckDialog::AiCheckDialog(
         item.result.profile_id = p.id;
         item.result.profile_name = p.name;
         item.result.dns_ip_used = p.primary_ipv4;
-        item.result.chatgpt = { AiService::ChatGPT, AiAccessStatus::Checking, "", -1, L"Проверка..." };
-        item.result.claude  = { AiService::Claude,  AiAccessStatus::Checking, "", -1, L"Проверка..." };
-        item.result.gemini  = { AiService::Gemini,  AiAccessStatus::Checking, "", -1, L"Проверка..." };
-        item.result.copilot = { AiService::Copilot, AiAccessStatus::Checking, "", -1, L"Проверка..." };
+        item.result.chatgpt = { AiService::ChatGPT, AiAccessStatus::Checking, "", -1, L"Проверка" };
+        item.result.claude  = { AiService::Claude,  AiAccessStatus::Checking, "", -1, L"Проверка" };
+        item.result.gemini  = { AiService::Gemini,  AiAccessStatus::Checking, "", -1, L"Проверка" };
+        item.result.copilot = { AiService::Copilot, AiAccessStatus::Checking, "", -1, L"Проверка" };
         item.result.available_count = 0;
         item.result.avg_latency_ms = -1;
         item.is_completed = false;
@@ -325,8 +386,8 @@ AiCheckDialog::AiCheckDialog(
         }
     }
 
-    m_verdictTitle = L"Идет проверка доступности ChatGPT, Claude, Gemini и Copilot...";
-    m_verdictSub = L"Опрашиваем все DNS-профили параллельно напрямую с вашего IP-адреса";
+    m_verdictTitle = L"Проверяем сайты через DNS-профили";
+    m_verdictSub = L"Проверено 0 из " + std::to_wstring(m_rows.size()) + L" профилей";
 
     setup_fonts();
 }
@@ -334,105 +395,37 @@ AiCheckDialog::AiCheckDialog(
 AiCheckDialog::~AiCheckDialog() {
     stop_check();
 
-    m_gpFontTotal.reset();
-    m_gpFontPill.reset();
-    m_gpFontBadge.reset();
-    m_gpFontSub.reset();
-    m_gpFontTitle.reset();
-    m_gpHeaderCol.reset();
-    m_gpHeaderBold.reset();
-    m_gpHeaderSub.reset();
+    m_gpMonoScore.reset();
+    m_gpMonoSmall.reset();
+    m_gpSmall.reset();
+    m_gpBodySemibold.reset();
     m_gpHeaderTitle.reset();
-    m_gpMonoFamily.reset();
-    m_gpDisplayFamily.reset();
-    m_gpFontFamily.reset();
 
     if (m_hFontRegular) DeleteObject(m_hFontRegular);
-    if (m_hFontBold) DeleteObject(m_hFontBold);
-    if (m_hFontHeader) DeleteObject(m_hFontHeader);
-    if (m_hFontMonospace) DeleteObject(m_hFontMonospace);
-    if (m_hFontSmall) DeleteObject(m_hFontSmall);
-    if (m_hFontSmallBold) DeleteObject(m_hFontSmallBold);
-
-    if (m_hbrBg) DeleteObject(m_hbrBg);
-    if (m_hbrCard) DeleteObject(m_hbrCard);
+    if (m_hFontSemibold) DeleteObject(m_hFontSemibold);
 
     UnregisterClassW(AI_DIALOG_CLASS_NAME, m_hInstance);
     UnregisterClassW(AI_LIST_CLASS_NAME, m_hInstance);
 }
 
 void AiCheckDialog::setup_fonts() {
-    m_gpFontTotal.reset();
-    m_gpFontPill.reset();
-    m_gpFontBadge.reset();
-    m_gpFontSub.reset();
-    m_gpFontTitle.reset();
-    m_gpHeaderCol.reset();
-    m_gpHeaderBold.reset();
-    m_gpHeaderSub.reset();
+    m_gpMonoScore.reset();
+    m_gpMonoSmall.reset();
+    m_gpSmall.reset();
+    m_gpBodySemibold.reset();
     m_gpHeaderTitle.reset();
-    m_gpMonoFamily.reset();
-    m_gpDisplayFamily.reset();
-    m_gpFontFamily.reset();
 
     if (m_hFontRegular) { DeleteObject(m_hFontRegular); m_hFontRegular = nullptr; }
-    if (m_hFontBold) { DeleteObject(m_hFontBold); m_hFontBold = nullptr; }
-    if (m_hFontHeader) { DeleteObject(m_hFontHeader); m_hFontHeader = nullptr; }
-    if (m_hFontMonospace) { DeleteObject(m_hFontMonospace); m_hFontMonospace = nullptr; }
-    if (m_hFontSmall) { DeleteObject(m_hFontSmall); m_hFontSmall = nullptr; }
-    if (m_hFontSmallBold) { DeleteObject(m_hFontSmallBold); m_hFontSmallBold = nullptr; }
+    if (m_hFontSemibold) { DeleteObject(m_hFontSemibold); m_hFontSemibold = nullptr; }
 
-    m_gpFontFamily = std::make_unique<Gdiplus::FontFamily>(L"Segoe UI");
-    m_gpDisplayFamily = std::make_unique<Gdiplus::FontFamily>(L"Segoe UI Variable Display");
-    m_gpMonoFamily = std::make_unique<Gdiplus::FontFamily>(L"Consolas");
+    m_hFontRegular = create_ui_hfont(dp(UiMetrics::FONT_BODY), FW_NORMAL);
+    m_hFontSemibold = create_ui_hfont(dp(UiMetrics::FONT_BODY), FW_SEMIBOLD);
 
-    const Gdiplus::FontFamily* pRegular = m_gpFontFamily->IsAvailable()
-        ? m_gpFontFamily.get()
-        : Gdiplus::FontFamily::GenericSansSerif();
-    const Gdiplus::FontFamily* pDisplay = m_gpDisplayFamily->IsAvailable()
-        ? m_gpDisplayFamily.get()
-        : pRegular;
-    const Gdiplus::FontFamily* pMono = m_gpMonoFamily->IsAvailable()
-        ? m_gpMonoFamily.get()
-        : pRegular;
-    const wchar_t* headerFace = m_gpDisplayFamily->IsAvailable()
-        ? L"Segoe UI Variable Display"
-        : L"Segoe UI";
-
-    m_hFontRegular = CreateFontW(-dp(14), 0, 0, 0, FW_NORMAL, FALSE, FALSE, FALSE,
-        DEFAULT_CHARSET, OUT_DEFAULT_PRECIS, CLIP_DEFAULT_PRECIS,
-        CLEARTYPE_QUALITY, DEFAULT_PITCH | FF_DONTCARE, L"Segoe UI");
-
-    m_hFontBold = CreateFontW(-dp(14), 0, 0, 0, FW_BOLD, FALSE, FALSE, FALSE,
-        DEFAULT_CHARSET, OUT_DEFAULT_PRECIS, CLIP_DEFAULT_PRECIS,
-        CLEARTYPE_QUALITY, DEFAULT_PITCH | FF_DONTCARE, L"Segoe UI");
-
-    m_hFontHeader = CreateFontW(-dp(18), 0, 0, 0, FW_SEMIBOLD, FALSE, FALSE, FALSE,
-        DEFAULT_CHARSET, OUT_DEFAULT_PRECIS, CLIP_DEFAULT_PRECIS,
-        CLEARTYPE_QUALITY, DEFAULT_PITCH | FF_DONTCARE, headerFace);
-
-    m_hFontMonospace = CreateFontW(-dp(13), 0, 0, 0, FW_BOLD, FALSE, FALSE, FALSE,
-        DEFAULT_CHARSET, OUT_DEFAULT_PRECIS, CLIP_DEFAULT_PRECIS,
-        CLEARTYPE_QUALITY, FIXED_PITCH | FF_MODERN, L"Consolas");
-
-    m_hFontSmall = CreateFontW(-dp(11), 0, 0, 0, FW_NORMAL, FALSE, FALSE, FALSE,
-        DEFAULT_CHARSET, OUT_DEFAULT_PRECIS, CLIP_DEFAULT_PRECIS,
-        CLEARTYPE_QUALITY, DEFAULT_PITCH | FF_DONTCARE, L"Segoe UI");
-
-    m_hFontSmallBold = CreateFontW(-dp(11), 0, 0, 0, FW_BOLD, FALSE, FALSE, FALSE,
-        DEFAULT_CHARSET, OUT_DEFAULT_PRECIS, CLIP_DEFAULT_PRECIS,
-        CLEARTYPE_QUALITY, DEFAULT_PITCH | FF_DONTCARE, L"Segoe UI");
-
-    m_gpHeaderTitle = std::make_unique<Gdiplus::Font>(pDisplay, dpf(18.0f), Gdiplus::FontStyleBold, Gdiplus::UnitPixel);
-    m_gpHeaderSub   = std::make_unique<Gdiplus::Font>(pRegular, dpf(12.0f), Gdiplus::FontStyleRegular, Gdiplus::UnitPixel);
-    m_gpHeaderBold  = std::make_unique<Gdiplus::Font>(pRegular, dpf(12.7f), Gdiplus::FontStyleBold, Gdiplus::UnitPixel);
-    m_gpHeaderCol   = std::make_unique<Gdiplus::Font>(pRegular, dpf(11.3f), Gdiplus::FontStyleBold, Gdiplus::UnitPixel);
-
-    m_gpFontTitle  = std::make_unique<Gdiplus::Font>(pRegular, dpf(12.7f), Gdiplus::FontStyleBold, Gdiplus::UnitPixel);
-    m_gpFontSub    = std::make_unique<Gdiplus::Font>(pRegular, dpf(11.0f), Gdiplus::FontStyleRegular, Gdiplus::UnitPixel);
-    m_gpFontBadge  = std::make_unique<Gdiplus::Font>(pRegular, dpf(10.4f), Gdiplus::FontStyleBold, Gdiplus::UnitPixel);
-    m_gpFontPill   = std::make_unique<Gdiplus::Font>(pRegular, dpf(11.0f), Gdiplus::FontStyleBold, Gdiplus::UnitPixel);
-    m_gpFontTotal  = std::make_unique<Gdiplus::Font>(pMono,    dpf(13.3f), Gdiplus::FontStyleBold, Gdiplus::UnitPixel);
+    m_gpHeaderTitle  = create_ui_semibold_font(dpf(static_cast<float>(UiMetrics::FONT_TITLE)));
+    m_gpBodySemibold = create_ui_semibold_font(dpf(static_cast<float>(UiMetrics::FONT_BODY)));
+    m_gpSmall        = create_ui_font(dpf(static_cast<float>(UiMetrics::FONT_SMALL)));
+    m_gpMonoSmall    = create_mono_font(dpf(static_cast<float>(UiMetrics::FONT_SMALL)));
+    m_gpMonoScore    = create_mono_font(dpf(static_cast<float>(UiMetrics::FONT_MONO)));
 }
 
 void AiCheckDialog::apply_fonts_to_controls() {
@@ -462,7 +455,7 @@ bool AiCheckDialog::create_dialog_window() {
     lwc.style = CS_HREDRAW | CS_VREDRAW | CS_DBLCLKS;
     lwc.lpfnWndProc = &AiCheckDialog::list_proc_thunk;
     lwc.hInstance = m_hInstance;
-    lwc.hCursor = LoadCursorW(nullptr, IDC_HAND);
+    lwc.hCursor = LoadCursorW(nullptr, IDC_ARROW);
     lwc.hbrBackground = nullptr;
     lwc.lpszClassName = AI_LIST_CLASS_NAME;
     RegisterClassExW(&lwc);
@@ -494,7 +487,7 @@ bool AiCheckDialog::create_dialog_window() {
     m_hWnd = CreateWindowExW(
         dwExStyle,
         AI_DIALOG_CLASS_NAME,
-        L"Проверка доступности ИИ (ChatGPT, Claude, Gemini, Copilot)",
+        L"Доступность ИИ-сервисов",
         dwStyle,
         posX, posY,
         winWidth, winHeight,
@@ -520,11 +513,7 @@ bool AiCheckDialog::create_dialog_window() {
 }
 
 void AiCheckDialog::apply_theme() {
-    BOOL useDarkMode = m_isDarkMode ? TRUE : FALSE;
-    DwmSetWindowAttribute(m_hWnd, 20 /* DWMWA_USE_IMMERSIVE_DARK_MODE */, &useDarkMode, sizeof(useDarkMode));
-    DwmSetWindowAttribute(m_hWnd, 19, &useDarkMode, sizeof(useDarkMode));
-    DWORD cornerPref = 2; // DWMWCP_ROUND
-    DwmSetWindowAttribute(m_hWnd, 33 /* DWMWA_WINDOW_CORNER_PREFERENCE */, &cornerPref, sizeof(cornerPref));
+    ApplyWindowStyleBackdrop(m_hWnd, m_isDarkMode, m_uiStyle);
 }
 
 void AiCheckDialog::create_controls() {
@@ -533,13 +522,13 @@ void AiCheckDialog::create_controls() {
     int clientWidth = rcClient.right - rcClient.left;
     int clientHeight = rcClient.bottom - rcClient.top;
 
-    int marginX = dp(20);
+    int marginX = dp(UiMetrics::MARGIN_DIALOG);
     int contentWidth = std::max(dp(240), clientWidth - (marginX * 2));
 
-    int listTop = dp(166);
-    int bottomButtonsH = dp(38);
-    int listBottomMargin = dp(16);
-    int gapBelowList = dp(14);
+    int listTop = dp(LIST_TOP_BASE);
+    int bottomButtonsH = dp(UiMetrics::ROW_DEFAULT);
+    int listBottomMargin = dp(UiMetrics::SPACE_20);
+    int gapBelowList = dp(UiMetrics::GROUP_GAP);
     int listHeight = std::max(dp(100), clientHeight - listTop - bottomButtonsH - listBottomMargin - gapBelowList);
 
     m_hListWnd = CreateWindowExW(
@@ -553,12 +542,12 @@ void AiCheckDialog::create_controls() {
 
     int curY = listTop + listHeight + gapBelowList;
 
-    int btnApplyW   = dp(240);
-    int btnRecheckW = dp(190);
-    int btnCloseW   = dp(120);
-    int gap         = dp(10);
+    int btnApplyW   = dp(184);
+    int btnRecheckW = dp(168);
+    int btnCloseW   = dp(104);
+    int gap         = dp(UiMetrics::ITEM_GAP);
 
-    m_hBtnApply = CreateWindowExW(0, WC_BUTTONW, L"Применить выбранный DNS",
+    m_hBtnApply = CreateWindowExW(0, WC_BUTTONW, L"Применить выбранный",
         WS_CHILD | WS_VISIBLE | WS_TABSTOP | BS_OWNERDRAW,
         marginX, curY, btnApplyW, bottomButtonsH,
         m_hWnd, reinterpret_cast<HMENU>(static_cast<INT_PTR>(IDC_BTN_AI_APPLY)), m_hInstance, nullptr);
@@ -595,13 +584,13 @@ void AiCheckDialog::reposition_controls() {
     int clientHeight = rcClient.bottom - rcClient.top;
     if (clientWidth < 200 || clientHeight < 200) return;
 
-    int marginX = dp(20);
+    int marginX = dp(UiMetrics::MARGIN_DIALOG);
     int contentWidth = std::max(dp(200), clientWidth - (marginX * 2));
 
-    int listTop = dp(166);
-    int bottomButtonsH = dp(38);
-    int listBottomMargin = dp(16);
-    int gapBelowList = dp(14);
+    int listTop = dp(LIST_TOP_BASE);
+    int bottomButtonsH = dp(UiMetrics::ROW_DEFAULT);
+    int listBottomMargin = dp(UiMetrics::SPACE_20);
+    int gapBelowList = dp(UiMetrics::GROUP_GAP);
     int listHeight = std::max(dp(80), clientHeight - listTop - bottomButtonsH - listBottomMargin - gapBelowList);
 
     if (m_hListWnd) {
@@ -609,10 +598,10 @@ void AiCheckDialog::reposition_controls() {
     }
 
     int curY = listTop + listHeight + gapBelowList;
-    int btnApplyW   = dp(240);
-    int btnRecheckW = dp(190);
-    int btnCloseW   = dp(120);
-    int gap         = dp(10);
+    int btnApplyW   = dp(184);
+    int btnRecheckW = dp(168);
+    int btnCloseW   = dp(104);
+    int gap         = dp(UiMetrics::ITEM_GAP);
 
     int neededW = btnApplyW + btnRecheckW + btnCloseW + 2 * gap;
     if (neededW > contentWidth && neededW > 0) {
@@ -634,7 +623,10 @@ void AiCheckDialog::reposition_controls() {
     }
 
     InvalidateRect(m_hWnd, nullptr, FALSE);
-    if (m_hListWnd) InvalidateRect(m_hListWnd, nullptr, TRUE);
+    if (m_hListWnd) InvalidateRect(m_hListWnd, nullptr, FALSE);
+    if (m_hBtnApply) InvalidateRect(m_hBtnApply, nullptr, FALSE);
+    if (m_hBtnRecheck) InvalidateRect(m_hBtnRecheck, nullptr, FALSE);
+    if (m_hBtnClose) InvalidateRect(m_hBtnClose, nullptr, FALSE);
 }
 
 void AiCheckDialog::start_check() {
@@ -645,6 +637,8 @@ void AiCheckDialog::start_check() {
         std::lock_guard<std::mutex> lock(m_mutex);
         m_cancelFlag.store(false, std::memory_order_release);
         m_completedCount = 0;
+        m_clientIpFetched = false;
+        m_clientIpInfo = {};
         m_bestRowIndex = -1;
 
         for (auto& row : m_rows) {
@@ -653,10 +647,10 @@ void AiCheckDialog::start_check() {
             row.result.profile_id = row.profile.id;
             row.result.profile_name = row.profile.name;
             row.result.dns_ip_used = row.profile.primary_ipv4;
-            row.result.chatgpt = { AiService::ChatGPT, AiAccessStatus::Checking, "", -1, L"Проверка..." };
-            row.result.claude  = { AiService::Claude,  AiAccessStatus::Checking, "", -1, L"Проверка..." };
-            row.result.gemini  = { AiService::Gemini,  AiAccessStatus::Checking, "", -1, L"Проверка..." };
-            row.result.copilot = { AiService::Copilot, AiAccessStatus::Checking, "", -1, L"Проверка..." };
+            row.result.chatgpt = { AiService::ChatGPT, AiAccessStatus::Checking, "", -1, L"Проверка" };
+            row.result.claude  = { AiService::Claude,  AiAccessStatus::Checking, "", -1, L"Проверка" };
+            row.result.gemini  = { AiService::Gemini,  AiAccessStatus::Checking, "", -1, L"Проверка" };
+            row.result.copilot = { AiService::Copilot, AiAccessStatus::Checking, "", -1, L"Проверка" };
             row.result.available_count = 0;
             row.result.avg_latency_ms = -1;
             profilesToCheck.push_back(row.profile);
@@ -664,15 +658,16 @@ void AiCheckDialog::start_check() {
 
         if (profilesToCheck.empty()) {
             m_isChecking.store(false, std::memory_order_release);
-            m_verdictTitle = L"Нет доступных DNS-профилей для проверки";
-            m_verdictSub = L"Добавьте хотя бы один профиль с IPv4-адресом";
+            m_verdictTitle = L"Нет профилей DNS для проверки";
+            m_verdictSub = L"Добавьте хотя бы один профиль с адресом IPv4";
         } else {
             m_isChecking.store(true, std::memory_order_release);
-            m_verdictTitle = L"Идет проверка доступности ChatGPT, Claude, Gemini и Copilot...";
-            m_verdictSub = L"Проверено 0 из " + std::to_wstring(m_rows.size()) + L" DNS-профилей";
+            m_verdictTitle = L"Проверяем сайты через DNS-профили";
+            m_verdictSub = L"Проверено 0 из " + std::to_wstring(m_rows.size()) + L" профилей";
         }
     }
 
+    update_apply_button();
     if (profilesToCheck.empty()) {
         if (m_hWnd && IsWindow(m_hWnd)) InvalidateRect(m_hWnd, nullptr, FALSE);
         return;
@@ -680,7 +675,7 @@ void AiCheckDialog::start_check() {
 
     if (m_hBtnRecheck && IsWindow(m_hBtnRecheck)) {
         EnableWindow(m_hBtnRecheck, FALSE);
-        SetWindowTextW(m_hBtnRecheck, L"Проверка...");
+        SetWindowTextW(m_hBtnRecheck, L"Идет проверка");
         InvalidateRect(m_hBtnRecheck, nullptr, FALSE);
     }
 
@@ -716,13 +711,8 @@ void AiCheckDialog::start_check() {
                 if (m_cancelFlag.load(std::memory_order_acquire)) return;
                 {
                     std::lock_guard<std::mutex> lock(m_mutex);
-                    for (size_t i = 0; i < m_rows.size(); ++i) {
-                        if (m_rows[i].profile.id == res.profile_id) {
-                            m_rows[i].result = res;
-                            m_rows[i].is_completed = true;
-                            break;
-                        }
-                    }
+                    m_rows[idx].result = res;
+                    m_rows[idx].is_completed = true;
                     m_completedCount++;
                     update_best_verdict_locked();
                 }
@@ -735,13 +725,6 @@ void AiCheckDialog::start_check() {
         if (m_cancelFlag.load(std::memory_order_acquire)) {
             m_isChecking.store(false, std::memory_order_release);
             return;
-        }
-
-        {
-            std::lock_guard<std::mutex> lock(m_mutex);
-            m_isChecking.store(false, std::memory_order_release);
-            sort_rows_locked();
-            update_best_verdict_locked();
         }
 
         if (!m_cancelFlag.load(std::memory_order_acquire) && hWnd && IsWindow(hWnd)) {
@@ -765,15 +748,7 @@ void AiCheckDialog::sort_rows_locked() {
     }
 
     std::stable_sort(m_rows.begin(), m_rows.end(), [](const AiCheckRowItem& a, const AiCheckRowItem& b) {
-        if (a.result.available_count != b.result.available_count) {
-            return a.result.available_count > b.result.available_count;
-        }
-        if (a.profile.is_smart_dns != b.profile.is_smart_dns) {
-            return a.profile.is_smart_dns > b.profile.is_smart_dns;
-        }
-        int latA = (a.result.avg_latency_ms > 0) ? a.result.avg_latency_ms : 999999;
-        int latB = (b.result.avg_latency_ms > 0) ? b.result.avg_latency_ms : 999999;
-        return latA < latB;
+        return AiChecker::ranks_before(a.result, b.result);
     });
 
     if (!m_userChangedSelection && !m_rows.empty() && m_rows[0].result.available_count > 0) {
@@ -790,54 +765,63 @@ void AiCheckDialog::sort_rows_locked() {
 
 void AiCheckDialog::update_best_verdict_locked() {
     int bestIdx = -1;
-    int bestCount = -1;
-    int bestLatency = 999999;
-
     for (size_t i = 0; i < m_rows.size(); ++i) {
-        m_rows[i].is_best = false;
-        if (!m_rows[i].is_completed) continue;
-
-        int cnt = m_rows[i].result.available_count;
-        int lat = (m_rows[i].result.avg_latency_ms > 0) ? m_rows[i].result.avg_latency_ms : 999999;
-
-        if (cnt > bestCount || (cnt == bestCount && cnt > 0 && lat < bestLatency)) {
-            bestCount = cnt;
-            bestLatency = lat;
+        auto& row = m_rows[i];
+        row.is_best = false;
+        if (!row.is_completed || row.result.available_count == 0) continue;
+        if (bestIdx < 0 || AiChecker::ranks_before(row.result, m_rows[bestIdx].result))
             bestIdx = static_cast<int>(i);
-        }
     }
 
-    m_bestRowIndex = (bestCount > 0) ? bestIdx : -1;
+    m_bestRowIndex = bestIdx;
     if (m_bestRowIndex >= 0 && m_bestRowIndex < static_cast<int>(m_rows.size())) {
         m_rows[static_cast<size_t>(m_bestRowIndex)].is_best = true;
         const auto& bestRow = m_rows[static_cast<size_t>(m_bestRowIndex)];
         std::wstringstream ss;
-        ss << L"Лучший DNS для ИИ: " << utf8_to_wide(bestRow.profile.name)
-           << L" — " << bestRow.result.available_count << L"/4 ИИ доступно";
+        ss << L"Лучший профиль: " << utf8_to_wide(bestRow.profile.name)
+           << L" \u2014 " << bestRow.result.available_count << L"/4";
         if (bestRow.result.avg_latency_ms > 0) {
-            ss << L" (средний отклик " << bestRow.result.avg_latency_ms << L" мс)";
+            ss << L", ср. " << bestRow.result.avg_latency_ms << L" мс";
         }
         m_verdictTitle = ss.str();
     } else if (!m_isChecking.load(std::memory_order_acquire)) {
-        m_verdictTitle = L"Лучший DNS для ИИ: Ни один профиль не открыл доступ к сервисам ИИ (0/4)";
+        m_verdictTitle = L"Доступ к сайтам не подтверждён (0/4)";
     } else {
-        m_verdictTitle = L"Идет проверка доступности ChatGPT, Claude, Gemini и Copilot...";
+        m_verdictTitle = L"Проверяем сайты через DNS-профили";
     }
 
     if (m_isChecking.load(std::memory_order_acquire)) {
-        m_verdictSub = L"Проверено профилей: " + std::to_wstring(m_completedCount) + L" из " +
-                       std::to_wstring(m_rows.size()) + L"  \u2022  Результаты обновляются в реальном времени";
+        m_verdictSub = L"Проверено " + std::to_wstring(m_completedCount) + L" из " +
+                       std::to_wstring(m_rows.size()) + L" профилей";
+    } else if (m_bestRowIndex >= 0) {
+        m_verdictSub = L"Проверено профилей: " + std::to_wstring(m_rows.size()) +
+                       L" \u00B7 среднее время ответа сайта без учёта DNS";
     } else {
-        m_verdictSub = L"Проверка завершена (" + std::to_wstring(m_rows.size()) +
-                       L" профилей)  \u2022  Выберите DNS в таблице или дважды кликните по строке для применения";
+        m_verdictSub = L"Проверено профилей: " + std::to_wstring(m_rows.size()) +
+                       L" \u00B7 смотрите причины в таблице";
     }
+}
+
+bool AiCheckDialog::can_apply_locked() const {
+    return (!m_isChecking.load(std::memory_order_acquire) || m_userChangedSelection) &&
+           m_selectedIndex >= 0 && m_selectedIndex < static_cast<int>(m_rows.size()) &&
+           m_rows[m_selectedIndex].is_completed && m_rows[m_selectedIndex].result.available_count > 0;
+}
+
+void AiCheckDialog::update_apply_button() {
+    bool enabled;
+    {
+        std::lock_guard<std::mutex> lock(m_mutex);
+        enabled = can_apply_locked();
+    }
+    if (m_hBtnApply) EnableWindow(m_hBtnApply, enabled);
 }
 
 void AiCheckDialog::on_apply() {
     bool applied = false;
     {
         std::lock_guard<std::mutex> lock(m_mutex);
-        if (m_selectedIndex >= 0 && m_selectedIndex < static_cast<int>(m_rows.size())) {
+        if (can_apply_locked()) {
             m_selectedProfileId = m_rows[static_cast<size_t>(m_selectedIndex)].profile.id;
             m_finished = true;
             applied = true;
@@ -875,6 +859,24 @@ void AiCheckDialog::attach_button_effects(HWND hBtn, UINT_PTR subclassId) {
     SetWindowSubclass(hBtn, AnimatedButtonSubclassProc, subclassId, reinterpret_cast<DWORD_PTR>(anim));
 }
 
+AiCheckDialog::ColumnLayout AiCheckDialog::compute_columns(int itemWidth) const {
+    ColumnLayout c{};
+    const float w = static_cast<float>(itemWidth);
+    const float profileColW = std::max(dpf(240.0f), w * 0.32f);
+    const float totalColW = dpf(100.0f);
+    const float svcGap = dpf(static_cast<float>(UiMetrics::SPACE_12));
+    const float svcAreaW = std::max(dpf(192.0f), w - profileColW - totalColW - svcGap);
+
+    c.dotCenterX   = dpf(static_cast<float>(UiMetrics::SPACE_16));
+    c.profileLeft  = dpf(static_cast<float>(UiMetrics::SPACE_32));
+    c.profileRight = profileColW - dpf(static_cast<float>(UiMetrics::SPACE_12));
+    c.svcStart     = profileColW;
+    c.svcWidth     = svcAreaW / 4.0f;
+    c.totalLeft    = w - totalColW;
+    c.totalRight   = w - dpf(static_cast<float>(UiMetrics::CARD_PAD));
+    return c;
+}
+
 void AiCheckDialog::draw_custom_button(DRAWITEMSTRUCT* pDis) {
     if (!pDis) return;
 
@@ -884,50 +886,21 @@ void AiCheckDialog::draw_custom_button(DRAWITEMSTRUCT* pDis) {
     int h = rc.bottom - rc.top;
     if (w <= 0 || h <= 0) return;
 
-    auto pal = GetPalette(m_isDarkMode);
-    int ctlId = pDis->CtlID;
+    const auto pal = GetPalette(m_isDarkMode, m_uiStyle);
+    const int ctlId = pDis->CtlID;
 
-    bool isPrimary = (ctlId == IDC_BTN_AI_APPLY);
-    bool isDisabled = (pDis->itemState & ODS_DISABLED) != 0;
+    const bool isPrimary  = (ctlId == IDC_BTN_AI_APPLY);
+    const bool isDisabled = (pDis->itemState & ODS_DISABLED) != 0;
+    const bool isFocused  = ((pDis->itemState & ODS_FOCUS) != 0 || GetFocus() == pDis->hwndItem) && !isDisabled;
 
     auto* anim = reinterpret_cast<ButtonAnimationState*>(GetPropW(pDis->hwndItem, L"QuickDnsAnim"));
-    float hoverVal = anim ? anim->hover : 0.0f;
-    bool isPressed = (pDis->itemState & ODS_SELECTED) || (anim && anim->isPressed);
+    const float hoverVal = anim ? anim->hover : 0.0f;
+    const bool isHovered = (hoverVal > 0.01f) || (anim && anim->isTracking);
+    const bool isPressed = ((pDis->itemState & ODS_SELECTED) != 0) || (anim && anim->isPressed);
 
-    COLORREF baseBg, hoverBg, pressBg, baseBorder, hoverBorder, textColor;
-
-    if (isPrimary) {
-        if (isDisabled) {
-            baseBg = m_isDarkMode ? RGB(30, 42, 60) : RGB(210, 222, 238);
-            baseBorder = m_isDarkMode ? RGB(45, 58, 80) : RGB(180, 198, 222);
-            textColor = m_isDarkMode ? RGB(110, 128, 155) : RGB(130, 150, 180);
-            hoverBg = baseBg; pressBg = baseBg; hoverBorder = baseBorder;
-        } else {
-            baseBg = pal.btnPrimaryBg;
-            hoverBg = pal.btnPrimaryHover;
-            pressBg = pal.btnPrimaryPress;
-            baseBorder = pal.btnPrimaryBorder;
-            hoverBorder = pal.btnPrimaryHover;
-            textColor = pal.btnPrimaryText;
-        }
-    } else {
-        if (isDisabled) {
-            baseBg = m_isDarkMode ? RGB(24, 27, 36) : RGB(241, 245, 249);
-            baseBorder = m_isDarkMode ? RGB(38, 43, 56) : RGB(226, 232, 240);
-            textColor = m_isDarkMode ? RGB(85, 95, 115) : RGB(148, 163, 184);
-            hoverBg = baseBg; pressBg = baseBg; hoverBorder = baseBorder;
-        } else {
-            baseBg = pal.btnUtilBg;
-            hoverBg = pal.btnUtilHover;
-            pressBg = pal.btnUtilPress;
-            baseBorder = pal.btnUtilBorder;
-            hoverBorder = m_isDarkMode ? RGB(70, 85, 110) : RGB(180, 195, 220);
-            textColor = pal.btnUtilText;
-        }
-    }
-
-    COLORREF curBg = isDisabled ? baseBg : (isPressed ? pressBg : LerpColor(baseBg, hoverBg, hoverVal));
-    COLORREF curBorder = isDisabled ? baseBorder : LerpColor(baseBorder, hoverBorder, hoverVal);
+    const COLORREF textColor = isDisabled
+        ? pal.textDisabled
+        : (isPrimary ? pal.btnPrimaryText : pal.btnUtilText);
 
     HDC hdcMem = CreateCompatibleDC(hdc);
     HBITMAP hbmMem = CreateCompatibleBitmap(hdc, w, h);
@@ -938,24 +911,39 @@ void AiCheckDialog::draw_custom_button(DRAWITEMSTRUCT* pDis) {
     HGDIOBJ oldBmp = SelectObject(hdcMem, hbmMem);
 
     RECT rcLocal = { 0, 0, w, h };
-    HBRUSH hbrWin = CreateSolidBrush(pal.bg);
-    FillRect(hdcMem, &rcLocal, hbrWin);
-    DeleteObject(hbrWin);
 
     {
         Gdiplus::Graphics g(hdcMem);
         g.SetSmoothingMode(Gdiplus::SmoothingModeAntiAlias);
         g.SetPixelOffsetMode(Gdiplus::PixelOffsetModeHalf);
 
-        Gdiplus::GraphicsPath path;
-        AddRoundedRect(path, Gdiplus::RectF(0.5f, 0.5f, static_cast<float>(w) - 1.0f, static_cast<float>(h) - 1.0f), dpf(6.0f));
+        paint_child_harmonized_bg(g, pDis->hwndItem, m_hWnd, rcLocal, pal, m_isDarkMode, m_uiStyle);
 
-        Gdiplus::SolidBrush br(Gdiplus::Color(255, GetRValue(curBg), GetGValue(curBg), GetBValue(curBg)));
-        g.FillPath(&br, &path);
+        const float dpiScale = dpf(1.0f);
+        const float radius = dpf(ControlRadius(m_uiStyle));
+        const Gdiplus::RectF rcBtn(0.5f, 0.5f, static_cast<float>(w) - 1.0f, static_cast<float>(h) - 1.0f);
 
-        float penW = isPrimary ? 1.5f : 1.0f;
-        Gdiplus::Pen pen(Gdiplus::Color(255, GetRValue(curBorder), GetGValue(curBorder), GetBValue(curBorder)), penW);
-        g.DrawPath(&pen, &path);
+        DrawControlSurface(
+            g, rcBtn, radius, pal, m_isDarkMode, m_uiStyle,
+            isPrimary, isHovered, isPressed, isDisabled, hoverVal, dpiScale);
+
+        if (isFocused) {
+            DrawFocusRing(g, pal, rcBtn, radius, dpiScale);
+            if (isPrimary) {
+                const float innerInset = 2.5f * dpiScale;
+                Gdiplus::RectF rcInner(
+                    rcBtn.X + innerInset,
+                    rcBtn.Y + innerInset,
+                    rcBtn.Width - 2.0f * innerInset,
+                    rcBtn.Height - 2.0f * innerInset);
+                if (rcInner.Width > 0.0f && rcInner.Height > 0.0f) {
+                    Gdiplus::GraphicsPath innerPath;
+                    AddRoundedRect(innerPath, rcInner, std::max(2.0f, radius - innerInset));
+                    Gdiplus::Pen innerPen(ToGdip(pal.btnPrimaryText, 210), UiMetrics::HAIRLINE_PX * dpiScale);
+                    g.DrawPath(&innerPen, &innerPath);
+                }
+            }
+        }
     }
 
     wchar_t btnText[128] = {};
@@ -963,18 +951,10 @@ void AiCheckDialog::draw_custom_button(DRAWITEMSTRUCT* pDis) {
 
     SetBkMode(hdcMem, TRANSPARENT);
     SetTextColor(hdcMem, textColor);
-    HFONT hFont = isPrimary ? m_hFontBold : m_hFontRegular;
+    HFONT hFont = isPrimary ? m_hFontSemibold : m_hFontRegular;
     HGDIOBJ oldFont = SelectObject(hdcMem, hFont);
 
-    RECT rcText = rcLocal;
-    if (isPressed && !isDisabled) {
-        rcText.left += 1;
-        rcText.top += 1;
-        rcText.right += 1;
-        rcText.bottom += 1;
-    }
-
-    DrawTextW(hdcMem, btnText, -1, &rcText, DT_CENTER | DT_VCENTER | DT_SINGLELINE);
+    DrawTextW(hdcMem, btnText, -1, &rcLocal, DT_CENTER | DT_VCENTER | DT_SINGLELINE);
 
     SelectObject(hdcMem, oldFont);
     BitBlt(hdc, rc.left, rc.top, w, h, hdcMem, 0, 0, SRCCOPY);
@@ -984,241 +964,292 @@ void AiCheckDialog::draw_custom_button(DRAWITEMSTRUCT* pDis) {
     DeleteDC(hdcMem);
 }
 
-void AiCheckDialog::draw_service_pill(
+void AiCheckDialog::draw_service_cell(
     Gdiplus::Graphics& g,
+    const ColorPalette& pal,
     const AiServiceCheckResult& svc,
     float x, float y, float w, float h)
 {
-    if (!m_gpFontPill) return;
-    Gdiplus::Color fillCol;
-    Gdiplus::Color borderCol;
-    Gdiplus::Color textCol;
+    if (!m_gpSmall || !m_gpMonoSmall) return;
+
+    COLORREF dotColRef = pal.textMuted;
+    COLORREF textColRef = pal.textMuted;
+    const Gdiplus::Font* pFont = m_gpSmall.get();
     std::wstring label;
 
     switch (svc.status) {
     case AiAccessStatus::Available: {
-        fillCol   = m_isDarkMode ? Gdiplus::Color(42, 34, 197, 94)  : Gdiplus::Color(30, 22, 163, 74);
-        borderCol = m_isDarkMode ? Gdiplus::Color(165, 34, 197, 94) : Gdiplus::Color(150, 22, 163, 74);
-        textCol   = m_isDarkMode ? Gdiplus::Color(255, 74, 222, 128) : Gdiplus::Color(255, 21, 128, 61);
+        dotColRef = pal.accentGreen;
+        textColRef = pal.textPrimary;
         if (svc.latency_ms >= 0) {
-            label = L"Доступен \u2022 " + std::to_wstring(svc.latency_ms) + L" мс";
+            pFont = m_gpMonoSmall.get();
+            label = std::to_wstring(svc.latency_ms) + L" мс";
         } else {
             label = L"Доступен";
         }
         break;
     }
     case AiAccessStatus::GeoBlocked: {
-        fillCol   = m_isDarkMode ? Gdiplus::Color(42, 245, 158, 11)  : Gdiplus::Color(30, 217, 119, 6);
-        borderCol = m_isDarkMode ? Gdiplus::Color(165, 245, 158, 11) : Gdiplus::Color(150, 217, 119, 6);
-        textCol   = m_isDarkMode ? Gdiplus::Color(255, 251, 191, 36) : Gdiplus::Color(255, 180, 83, 9);
-        label = L"Гео-блок";
+        dotColRef = pal.accentRed;
+        textColRef = pal.textSecondary;
+        label = L"Геоблок";
+        break;
+    }
+    case AiAccessStatus::Unstable:
+    case AiAccessStatus::Inconclusive: {
+        dotColRef = pal.accentAmber;
+        textColRef = pal.textSecondary;
+        label = svc.detail.empty() ? L"Неясно" : svc.detail;
         break;
     }
     case AiAccessStatus::DnsFailed: {
-        fillCol   = m_isDarkMode ? Gdiplus::Color(40, 239, 68, 68)  : Gdiplus::Color(28, 220, 38, 38);
-        borderCol = m_isDarkMode ? Gdiplus::Color(155, 239, 68, 68) : Gdiplus::Color(140, 220, 38, 38);
-        textCol   = m_isDarkMode ? Gdiplus::Color(255, 248, 113, 113) : Gdiplus::Color(255, 185, 28, 28);
-        label = L"DNS сбой";
+        dotColRef = pal.accentRed;
+        textColRef = pal.textSecondary;
+        label = L"Сбой DNS";
         break;
     }
     case AiAccessStatus::Unreachable: {
-        fillCol   = m_isDarkMode ? Gdiplus::Color(40, 239, 68, 68)  : Gdiplus::Color(28, 220, 38, 38);
-        borderCol = m_isDarkMode ? Gdiplus::Color(155, 239, 68, 68) : Gdiplus::Color(140, 220, 38, 38);
-        textCol   = m_isDarkMode ? Gdiplus::Color(255, 248, 113, 113) : Gdiplus::Color(255, 185, 28, 28);
-        label = L"Недоступен";
+        dotColRef = pal.accentRed;
+        textColRef = pal.textSecondary;
+        if (svc.detail.find(L"Тайм-аут") != std::wstring::npos) label = L"Тайм-аут";
+        else if (svc.detail.find(L"TLS") != std::wstring::npos) label = L"Сбой TLS";
+        else if (svc.detail.find(L"HTTP") != std::wstring::npos) label = L"Нет HTTP";
+        else label = L"Нет связи";
         break;
     }
     case AiAccessStatus::Checking:
     case AiAccessStatus::Pending:
     default: {
-        fillCol   = m_isDarkMode ? Gdiplus::Color(38, 59, 130, 246)  : Gdiplus::Color(26, 37, 99, 235);
-        borderCol = m_isDarkMode ? Gdiplus::Color(140, 59, 130, 246) : Gdiplus::Color(130, 37, 99, 235);
-        textCol   = m_isDarkMode ? Gdiplus::Color(255, 96, 165, 250) : Gdiplus::Color(255, 29, 78, 216);
-        label = L"Проверка...";
+        dotColRef = pal.textMuted;
+        textColRef = pal.textMuted;
+        label = L"Проверка";
         break;
     }
     }
 
-    Gdiplus::RectF rcPill(x, y, w, h);
-    Gdiplus::GraphicsPath pillPath;
-    AddRoundedRect(pillPath, rcPill, dpf(6.0f));
+    const float dotD = dpf(static_cast<float>(UiMetrics::STATUS_DOT));
+    const float dotR = dotD * 0.5f;
+    const float dotY = y + h * 0.5f;
+    Gdiplus::SolidBrush dotBr(ToGdip(dotColRef));
+    g.FillEllipse(&dotBr, x, dotY - dotR, dotD, dotD);
 
-    Gdiplus::SolidBrush fillBr(fillCol);
-    Gdiplus::Pen borderPen(borderCol, 1.0f);
-    g.FillPath(&fillBr, &pillPath);
-    g.DrawPath(&borderPen, &pillPath);
+    const float textX = x + dotD + dpf(static_cast<float>(UiMetrics::ITEM_GAP));
+    const float textW = std::max(dpf(24.0f), w - (textX - x) - dpf(static_cast<float>(UiMetrics::ITEM_GAP)));
+    Gdiplus::RectF rcText(textX, y, textW, h);
 
-    Gdiplus::SolidBrush textBr(textCol);
+    Gdiplus::SolidBrush textBr(ToGdip(textColRef));
     Gdiplus::StringFormat fmt;
-    fmt.SetAlignment(Gdiplus::StringAlignmentCenter);
+    fmt.SetAlignment(Gdiplus::StringAlignmentNear);
     fmt.SetLineAlignment(Gdiplus::StringAlignmentCenter);
     fmt.SetTrimming(Gdiplus::StringTrimmingEllipsisCharacter);
     fmt.SetFormatFlags(Gdiplus::StringFormatFlagsNoWrap);
 
-    g.DrawString(label.c_str(), -1, m_gpFontPill.get(), rcPill, &fmt, &textBr);
+    g.DrawString(label.c_str(), -1, pFont, rcText, &fmt, &textBr);
 }
 
 void AiCheckDialog::draw_list_item(
     Gdiplus::Graphics& g,
     size_t rowIdx,
     int y, int width, int height,
-    bool isSelected, bool isHovered)
+    bool isSelected, bool isHovered, bool listFocused)
 {
     if (rowIdx >= m_rows.size()) return;
-    if (!m_gpFontTitle || !m_gpFontSub || !m_gpFontBadge || !m_gpFontPill || !m_gpFontTotal) return;
+    if (!m_gpBodySemibold || !m_gpSmall || !m_gpMonoSmall || !m_gpMonoScore) return;
 
     const auto& row = m_rows[rowIdx];
-    auto pal = GetPalette(m_isDarkMode);
+    const auto pal = GetPalette(m_isDarkMode, m_uiStyle);
+    const float dpiScale = dpf(1.0f);
+    const float rowRadius = dpf(ControlRadius(m_uiStyle));
 
-    Gdiplus::RectF rcCard(0.5f, static_cast<float>(y) + 0.5f, static_cast<float>(width) - 1.0f, static_cast<float>(height) - 1.0f);
-    Gdiplus::GraphicsPath cardPath;
-    AddRoundedRect(cardPath, rcCard, dpf(7.0f));
+    const Gdiplus::RectF rcCard(0.5f, static_cast<float>(y) + 0.5f, static_cast<float>(width) - 1.0f, static_cast<float>(height) - 1.0f);
+    DrawSurfaceCard(g, rcCard, rowRadius, pal, m_isDarkMode, m_uiStyle, isSelected, dpiScale);
 
-    COLORREF bgCol = isSelected
-        ? (m_isDarkMode ? RGB(38, 48, 66) : RGB(228, 238, 255))
-        : pal.cardBg;
-    COLORREF borderCol = isSelected
-        ? (m_isDarkMode ? RGB(96, 165, 250) : RGB(37, 99, 235))
-        : (isHovered ? (m_isDarkMode ? RGB(75, 90, 115) : RGB(180, 195, 220)) : pal.cardBorder);
-    float borderWidth = isSelected ? 1.5f : 1.0f;
+    if (isSelected || isHovered) {
+        Gdiplus::GraphicsPath cardPath;
+        AddRoundedRect(cardPath, rcCard, rowRadius);
 
-    Gdiplus::SolidBrush cardBr(Gdiplus::Color(255, GetRValue(bgCol), GetGValue(bgCol), GetBValue(bgCol)));
-    Gdiplus::Pen cardPen(Gdiplus::Color(255, GetRValue(borderCol), GetGValue(borderCol), GetBValue(borderCol)), borderWidth);
-    g.FillPath(&cardBr, &cardPath);
-    g.DrawPath(&cardPen, &cardPath);
+        if (isSelected) {
+            if (m_uiStyle == UiStyle::LiquidGlass) {
+                Gdiplus::SolidBrush selTintBr(ToGdip(pal.accentBlue, m_isDarkMode ? 18 : 14));
+                g.FillPath(&selTintBr, &cardPath);
+            }
+            Gdiplus::Pen selPen(ToGdip(pal.accentBlue, m_isDarkMode ? 115 : 130), UiMetrics::HAIRLINE_PX * dpiScale);
+            g.DrawPath(&selPen, &cardPath);
+        } else if (isHovered) {
+            if (m_uiStyle == UiStyle::LiquidGlass) {
+                Gdiplus::SolidBrush hoverBr(ToGdip(pal.surfaceHover, m_isDarkMode ? 96 : 110));
+                g.FillPath(&hoverBr, &cardPath);
+                Gdiplus::Pen hoverPen(ToGdip(pal.hairline, m_isDarkMode ? 170 : 185), UiMetrics::HAIRLINE_PX * dpiScale);
+                g.DrawPath(&hoverPen, &cardPath);
+            } else {
+                const COLORREF hoverCol = BlendOver(pal.surfaceRaised, pal.cardBg, 0.65f);
+                Gdiplus::SolidBrush hoverBr(ToGdip(hoverCol));
+                Gdiplus::Pen hoverPen(HairlineGdipColor(pal, 30), UiMetrics::HAIRLINE_PX * dpiScale);
+                g.FillPath(&hoverBr, &cardPath);
+                g.DrawPath(&hoverPen, &cardPath);
+            }
+        }
+    }
 
     if (isSelected) {
+        const float barW = dpf(3.0f);
+        const float barPadY = dpf(static_cast<float>(UiMetrics::SPACE_8));
         Gdiplus::GraphicsPath selBarPath;
-        AddRoundedRect(selBarPath, Gdiplus::RectF(dpf(2.0f), static_cast<float>(y) + dpf(6.0f), dpf(3.5f), static_cast<float>(height) - dpf(12.0f)), dpf(2.0f));
-        Gdiplus::SolidBrush selBarBr(Gdiplus::Color(255, GetRValue(borderCol), GetGValue(borderCol), GetBValue(borderCol)));
+        AddRoundedRect(selBarPath,
+            Gdiplus::RectF(dpf(1.0f), static_cast<float>(y) + barPadY, barW, static_cast<float>(height) - barPadY * 2.0f),
+            dpf(1.5f));
+        Gdiplus::SolidBrush selBarBr(ToGdip(pal.accentBlue));
         g.FillPath(&selBarBr, &selBarPath);
+
+        if (listFocused) {
+            DrawFocusRing(g, pal, rcCard, rowRadius, dpiScale);
+        }
     }
 
-    float profileColW = std::max(dpf(220.0f), static_cast<float>(width) * 0.30f);
-    float totalColW   = dpf(74.0f);
-    float svcAreaW    = std::max(dpf(160.0f), static_cast<float>(width) - profileColW - totalColW - dpf(10.0f));
-    float svcColW     = svcAreaW / 4.0f;
+    const ColumnLayout cols = compute_columns(width);
 
-    float dotX = dpf(16.0f);
-    float dotY = static_cast<float>(y) + static_cast<float>(height) / 2.0f;
-    Gdiplus::Color dotColor;
-    if (!row.is_completed) {
-        dotColor = Gdiplus::Color(255, 59, 130, 246);
-    } else if (row.result.available_count == 4) {
-        dotColor = Gdiplus::Color(255, 34, 197, 94);
-    } else if (row.result.available_count >= 1) {
-        dotColor = Gdiplus::Color(255, 245, 158, 11);
-    } else {
-        dotColor = Gdiplus::Color(255, 239, 68, 68);
+    // Signature 6px flat status dot (zero glow halo)
+    COLORREF dotColorRef = pal.textMuted;
+    if (row.is_completed) {
+        if (row.result.available_count == 4) {
+            dotColorRef = pal.accentGreen;
+        } else if (row.result.available_count >= 1 || row.result.has_uncertain_result()) {
+            dotColorRef = pal.accentAmber;
+        } else {
+            dotColorRef = pal.accentRed;
+        }
     }
 
-    float auraR = dpf(6.5f);
-    float dotR  = dpf(3.5f);
-    Gdiplus::SolidBrush auraBr(Gdiplus::Color(50, dotColor.GetR(), dotColor.GetG(), dotColor.GetB()));
-    g.FillEllipse(&auraBr, dotX - auraR, dotY - auraR, auraR * 2.0f, auraR * 2.0f);
-    Gdiplus::SolidBrush dotBr(dotColor);
-    g.FillEllipse(&dotBr, dotX - dotR, dotY - dotR, dotR * 2.0f, dotR * 2.0f);
+    const float dotD = dpf(static_cast<float>(UiMetrics::STATUS_DOT));
+    const float dotR = dotD * 0.5f;
+    const float dotY = static_cast<float>(y) + static_cast<float>(height) * 0.5f;
+    Gdiplus::SolidBrush dotBr(ToGdip(dotColorRef));
+    g.FillEllipse(&dotBr, cols.dotCenterX - dotR, dotY - dotR, dotD, dotD);
 
-    Gdiplus::SolidBrush textPriBr(Gdiplus::Color(255, GetRValue(pal.textPrimary), GetGValue(pal.textPrimary), GetBValue(pal.textPrimary)));
-    Gdiplus::SolidBrush textSecBr(Gdiplus::Color(255, GetRValue(pal.textSecondary), GetGValue(pal.textSecondary), GetBValue(pal.textSecondary)));
+    Gdiplus::SolidBrush textPriBr(ToGdip(pal.textPrimary));
+    Gdiplus::SolidBrush textMutedBr(ToGdip(pal.textMuted));
 
-    std::wstring pName = utf8_to_wide(row.profile.name);
-    float textLeft = dpf(30.0f);
-    float maxProfileRight = profileColW - dpf(6.0f);
+    const bool showActiveTag = (row.profile.id == m_currentActiveId);
+    const bool showBestTag   = (row.is_best && row.result.available_count > 0);
 
-    Gdiplus::RectF nameBounds;
-    g.MeasureString(pName.c_str(), -1, m_gpFontTitle.get(), Gdiplus::PointF(0.0f, 0.0f), &nameBounds);
+    const float tagPadX = dpf(6.0f);
+    const float tagGap  = dpf(static_cast<float>(UiMetrics::SPACE_4));
+    const float tagH    = dpf(18.0f);
+    const float tagRad  = dpf(TagRadius(m_uiStyle));
 
-    float badgeActiveW = dpf(58.0f);
-    float badgeBestW   = dpf(60.0f);
-    float availNameW = maxProfileRight - textLeft;
-    if (row.profile.id == m_currentActiveId) availNameW -= badgeActiveW;
-    if (row.is_best && row.result.available_count > 0) availNameW -= badgeBestW;
-    availNameW = std::max(dpf(70.0f), availNameW);
+    auto measureTag = [&](const wchar_t* text) -> float {
+        Gdiplus::RectF b{};
+        g.MeasureString(text, -1, m_gpSmall.get(), Gdiplus::PointF(0.0f, 0.0f), &b);
+        return std::ceil(b.Width) + tagPadX * 2.0f;
+    };
 
-    Gdiplus::StringFormat fmtName;
-    fmtName.SetTrimming(Gdiplus::StringTrimmingEllipsisCharacter);
-    fmtName.SetFormatFlags(Gdiplus::StringFormatFlagsNoWrap);
-    float drawNameW = std::min(nameBounds.Width + dpf(4.0f), availNameW);
-    g.DrawString(pName.c_str(), -1, m_gpFontTitle.get(),
-        Gdiplus::RectF(textLeft, static_cast<float>(y) + dpf(6.0f), drawNameW, dpf(19.0f)), &fmtName, &textPriBr);
+    const float activeTagW = showActiveTag ? measureTag(L"Активен") : 0.0f;
+    const float bestTagW   = showBestTag ? measureTag(L"Лучший") : 0.0f;
 
-    float badgeX = textLeft + drawNameW + dpf(4.0f);
-    if (row.profile.id == m_currentActiveId && badgeX + dpf(54.0f) <= maxProfileRight) {
-        Gdiplus::SolidBrush activeBr(Gdiplus::Color(255, GetRValue(pal.accentBlue), GetGValue(pal.accentBlue), GetBValue(pal.accentBlue)));
-        g.DrawString(L"[Активен]", -1, m_gpFontBadge.get(), Gdiplus::PointF(badgeX, static_cast<float>(y) + dpf(8.0f)), &activeBr);
-        badgeX += dpf(56.0f);
+    float tagsReserve = 0.0f;
+    if (showActiveTag) tagsReserve += activeTagW + tagGap;
+    if (showBestTag)   tagsReserve += bestTagW + tagGap;
+
+    const std::wstring pName = utf8_to_wide(row.profile.name);
+    Gdiplus::RectF nameBounds{};
+    g.MeasureString(pName.c_str(), -1, m_gpBodySemibold.get(), Gdiplus::PointF(0.0f, 0.0f), &nameBounds);
+
+    const float availNameW = std::max(dpf(64.0f), cols.profileRight - cols.profileLeft - tagsReserve);
+    const float drawNameW  = std::min(std::ceil(nameBounds.Width) + dpf(2.0f), availNameW);
+
+    Gdiplus::StringFormat fmtNear;
+    fmtNear.SetAlignment(Gdiplus::StringAlignmentNear);
+    fmtNear.SetLineAlignment(Gdiplus::StringAlignmentCenter);
+    fmtNear.SetTrimming(Gdiplus::StringTrimmingEllipsisCharacter);
+    fmtNear.SetFormatFlags(Gdiplus::StringFormatFlagsNoWrap);
+
+    const float line1Y = static_cast<float>(y) + dpf(static_cast<float>(UiMetrics::SPACE_8));
+    const float line1H = dpf(static_cast<float>(UiMetrics::BODY_LINE_H));
+    g.DrawString(pName.c_str(), -1, m_gpBodySemibold.get(),
+        Gdiplus::RectF(cols.profileLeft, line1Y, drawNameW, line1H), &fmtNear, &textPriBr);
+
+    auto drawQuietTag = [&](float tx, float tw, const wchar_t* label, COLORREF tintCol, COLORREF fgCol) {
+        const float ty = line1Y + (line1H - tagH) * 0.5f;
+        Gdiplus::RectF rcTag(tx, ty, tw, tagH);
+        Gdiplus::GraphicsPath tp;
+        AddRoundedRect(tp, rcTag, tagRad);
+        Gdiplus::SolidBrush tb(ToGdip(tintCol, m_isDarkMode ? 28 : 20));
+        Gdiplus::Pen tpen(ToGdip(tintCol, 72), UiMetrics::HAIRLINE_PX * dpiScale);
+        g.FillPath(&tb, &tp);
+        g.DrawPath(&tpen, &tp);
+
+        Gdiplus::SolidBrush ttxt(ToGdip(fgCol));
+        Gdiplus::StringFormat fmtTag;
+        fmtTag.SetAlignment(Gdiplus::StringAlignmentCenter);
+        fmtTag.SetLineAlignment(Gdiplus::StringAlignmentCenter);
+        fmtTag.SetFormatFlags(Gdiplus::StringFormatFlagsNoWrap);
+        g.DrawString(label, -1, m_gpSmall.get(), rcTag, &fmtTag, &ttxt);
+    };
+
+    float tagX = cols.profileLeft + drawNameW + tagGap;
+    if (showActiveTag && tagX + activeTagW <= cols.profileRight) {
+        drawQuietTag(tagX, activeTagW, L"Активен", pal.accentBlue, pal.accentText);
+        tagX += activeTagW + tagGap;
     }
-    if (row.is_best && row.result.available_count > 0 && badgeX + dpf(54.0f) <= maxProfileRight) {
-        Gdiplus::SolidBrush bestBr(Gdiplus::Color(255, 34, 197, 94));
-        g.DrawString(L"[Лучший]", -1, m_gpFontBadge.get(), Gdiplus::PointF(badgeX, static_cast<float>(y) + dpf(8.0f)), &bestBr);
+    if (showBestTag && tagX + bestTagW <= cols.profileRight) {
+        drawQuietTag(tagX, bestTagW, L"Лучший", pal.accentGreen, pal.accentGreen);
     }
 
     std::wstring subLine = utf8_to_wide(row.profile.primary_ipv4);
-    if (row.profile.is_smart_dns) {
-        subLine += L" \u2022 SmartDNS";
+    bool encrypted = false, secondary = false;
+    for (const auto* cell : {&row.result.chatgpt, &row.result.claude, &row.result.gemini, &row.result.copilot}) {
+        encrypted |= cell->used_encrypted_dns;
+        secondary |= cell->used_secondary;
     }
-    if (row.is_completed && row.result.avg_latency_ms > 0) {
-        subLine += L" \u2022 ср. " + std::to_wstring(row.result.avg_latency_ms) + L" мс";
-    }
-    g.DrawString(subLine.c_str(), -1, m_gpFontSub.get(),
-        Gdiplus::RectF(textLeft, static_cast<float>(y) + dpf(27.0f), std::max(dpf(40.0f), maxProfileRight - textLeft), dpf(18.0f)), &fmtName, &textSecBr);
+    if (secondary && row.result.dns_ip_used == row.profile.secondary_ipv4)
+        subLine = utf8_to_wide(row.profile.secondary_ipv4);
+    if (secondary) subLine += L" · резерв";
+    if (encrypted) subLine += L" · DoH/TLS";
+    if (!secondary && !encrypted && row.profile.is_smart_dns) subLine += L" · SmartDNS";
+    const float line2Y = static_cast<float>(y) + dpf(28.0f);
+    const float line2H = dpf(static_cast<float>(UiMetrics::LABEL_H));
+    g.DrawString(subLine.c_str(), -1, m_gpMonoSmall.get(),
+        Gdiplus::RectF(cols.profileLeft, line2Y, std::max(dpf(48.0f), cols.profileRight - cols.profileLeft), line2H),
+        &fmtNear, &textMutedBr);
 
-    float pillH = dpf(26.0f);
-    float pillY = static_cast<float>(y) + (static_cast<float>(height) - pillH) / 2.0f;
-    float pillPadX = dpf(4.0f);
-    float pillW = std::max(dpf(48.0f), svcColW - (pillPadX * 2.0f));
+    const float rowY = static_cast<float>(y);
+    const float rowH = static_cast<float>(height);
+    draw_service_cell(g, pal, row.result.chatgpt, cols.svcStart + 0.0f * cols.svcWidth, rowY, cols.svcWidth, rowH);
+    draw_service_cell(g, pal, row.result.claude,  cols.svcStart + 1.0f * cols.svcWidth, rowY, cols.svcWidth, rowH);
+    draw_service_cell(g, pal, row.result.gemini,  cols.svcStart + 2.0f * cols.svcWidth, rowY, cols.svcWidth, rowH);
+    draw_service_cell(g, pal, row.result.copilot, cols.svcStart + 3.0f * cols.svcWidth, rowY, cols.svcWidth, rowH);
 
-    draw_service_pill(g, row.result.chatgpt, profileColW + 0.0f * svcColW + pillPadX, pillY, pillW, pillH);
-    draw_service_pill(g, row.result.claude,  profileColW + 1.0f * svcColW + pillPadX, pillY, pillW, pillH);
-    draw_service_pill(g, row.result.gemini,  profileColW + 2.0f * svcColW + pillPadX, pillY, pillW, pillH);
-    draw_service_pill(g, row.result.copilot, profileColW + 3.0f * svcColW + pillPadX, pillY, pillW, pillH);
-
-    float totalX = static_cast<float>(width) - totalColW;
-    float badgeW = totalColW - dpf(10.0f);
-    float badgeH = pillH;
-    float badgeY = pillY;
-
-    Gdiplus::Color totFill;
-    Gdiplus::Color totBorder;
-    Gdiplus::Color totText;
+    // Quiet tabular monospace score right-aligned to the "Итог" column
+    COLORREF totTextRef = pal.textMuted;
     std::wstring totStr;
-
     if (!row.is_completed) {
-        totFill   = m_isDarkMode ? Gdiplus::Color(35, 96, 165, 250) : Gdiplus::Color(25, 37, 99, 235);
-        totBorder = m_isDarkMode ? Gdiplus::Color(120, 96, 165, 250) : Gdiplus::Color(110, 37, 99, 235);
-        totText   = m_isDarkMode ? Gdiplus::Color(255, 147, 197, 253) : Gdiplus::Color(255, 29, 78, 216);
-        totStr    = L"...";
+        totTextRef = pal.textMuted;
+        totStr = L"\u2014";
     } else if (row.result.available_count == 4) {
-        totFill   = m_isDarkMode ? Gdiplus::Color(55, 34, 197, 94)  : Gdiplus::Color(38, 22, 163, 74);
-        totBorder = m_isDarkMode ? Gdiplus::Color(190, 34, 197, 94) : Gdiplus::Color(170, 22, 163, 74);
-        totText   = m_isDarkMode ? Gdiplus::Color(255, 74, 222, 128) : Gdiplus::Color(255, 21, 128, 61);
-        totStr    = L"4/4";
-    } else if (row.result.available_count >= 2) {
-        totFill   = m_isDarkMode ? Gdiplus::Color(50, 245, 158, 11)  : Gdiplus::Color(35, 217, 119, 6);
-        totBorder = m_isDarkMode ? Gdiplus::Color(180, 245, 158, 11) : Gdiplus::Color(160, 217, 119, 6);
-        totText   = m_isDarkMode ? Gdiplus::Color(255, 251, 191, 36) : Gdiplus::Color(255, 180, 83, 9);
-        totStr    = std::to_wstring(row.result.available_count) + L"/4";
+        totTextRef = pal.textPrimary;
+        totStr = L"4/4";
+    } else if (row.result.available_count >= 1) {
+        totTextRef = pal.textSecondary;
+        totStr = std::to_wstring(row.result.available_count) + L"/4";
     } else {
-        totFill   = m_isDarkMode ? Gdiplus::Color(40, 239, 68, 68)  : Gdiplus::Color(28, 220, 38, 38);
-        totBorder = m_isDarkMode ? Gdiplus::Color(150, 239, 68, 68) : Gdiplus::Color(135, 220, 38, 38);
-        totText   = m_isDarkMode ? Gdiplus::Color(255, 248, 113, 113) : Gdiplus::Color(255, 185, 28, 28);
-        totStr    = std::to_wstring(row.result.available_count) + L"/4";
+        totTextRef = pal.textMuted;
+        totStr = L"0/4";
     }
 
-    Gdiplus::RectF rcTot(totalX + dpf(2.0f), badgeY, badgeW, badgeH);
-    Gdiplus::GraphicsPath totPath;
-    AddRoundedRect(totPath, rcTot, dpf(6.0f));
-    Gdiplus::SolidBrush totFillBr(totFill);
-    Gdiplus::Pen totBorderPen(totBorder, 1.2f);
-    g.FillPath(&totFillBr, &totPath);
-    g.DrawPath(&totBorderPen, &totPath);
-
-    Gdiplus::SolidBrush totTextBr(totText);
+    const bool showAverage = row.is_completed && row.result.avg_latency_ms > 0;
+    Gdiplus::RectF rcTot(cols.totalLeft, showAverage ? line1Y : rowY,
+                         cols.totalRight - cols.totalLeft, showAverage ? line1H : rowH);
+    Gdiplus::SolidBrush totTextBr(ToGdip(totTextRef));
     Gdiplus::StringFormat fmtTot;
-    fmtTot.SetAlignment(Gdiplus::StringAlignmentCenter);
+    fmtTot.SetAlignment(Gdiplus::StringAlignmentFar);
     fmtTot.SetLineAlignment(Gdiplus::StringAlignmentCenter);
-    g.DrawString(totStr.c_str(), -1, m_gpFontTotal.get(), rcTot, &fmtTot, &totTextBr);
+    fmtTot.SetFormatFlags(Gdiplus::StringFormatFlagsNoWrap);
+    g.DrawString(totStr.c_str(), -1, m_gpMonoScore.get(), rcTot, &fmtTot, &totTextBr);
+    if (showAverage) {
+        const auto average = std::to_wstring(row.result.avg_latency_ms) + L" мс";
+        g.DrawString(average.c_str(), -1, m_gpMonoSmall.get(),
+                     Gdiplus::RectF(cols.totalLeft, line2Y, rcTot.Width, line2H), &fmtTot, &textMutedBr);
+    }
 }
 
 LRESULT CALLBACK AiCheckDialog::dialog_proc_thunk(HWND hWnd, UINT uMsg, WPARAM wParam, LPARAM lParam) {
@@ -1311,130 +1342,160 @@ LRESULT AiCheckDialog::handle_message(HWND hWnd, UINT uMsg, WPARAM wParam, LPARA
         }
         HGDIOBJ oldBmp = SelectObject(hdcMem, hbmMem);
 
-        auto pal = GetPalette(m_isDarkMode);
+        auto pal = GetPalette(m_isDarkMode, m_uiStyle);
 
-        HBRUSH hbrBg = CreateSolidBrush(pal.bg);
-        FillRect(hdcMem, &rc, hbrBg);
-        DeleteObject(hbrBg);
+        Gdiplus::Graphics g(hdcMem);
+        g.SetSmoothingMode(Gdiplus::SmoothingModeAntiAlias);
+        g.SetPixelOffsetMode(Gdiplus::PixelOffsetModeHalf);
+        g.SetTextRenderingHint(Gdiplus::TextRenderingHintClearTypeGridFit);
 
-        if (m_gpHeaderTitle && m_gpHeaderSub && m_gpHeaderBold && m_gpHeaderCol) {
-            Gdiplus::Graphics g(hdcMem);
-            g.SetSmoothingMode(Gdiplus::SmoothingModeAntiAlias);
-            g.SetPixelOffsetMode(Gdiplus::PixelOffsetModeHalf);
-            g.SetTextRenderingHint(Gdiplus::TextRenderingHintClearTypeGridFit);
+        PaintWindowCanvas(g, rc, pal, m_isDarkMode, m_uiStyle);
 
-            int marginX = dp(20);
-            int contentW = std::max(dp(200), w - (marginX * 2));
+        if (m_gpHeaderTitle && m_gpBodySemibold && m_gpSmall && m_gpMonoSmall) {
 
-            Gdiplus::SolidBrush textPriBr(Gdiplus::Color(255, GetRValue(pal.textPrimary), GetGValue(pal.textPrimary), GetBValue(pal.textPrimary)));
-            Gdiplus::SolidBrush textSecBr(Gdiplus::Color(255, GetRValue(pal.textSecondary), GetGValue(pal.textSecondary), GetBValue(pal.textSecondary)));
-            Gdiplus::SolidBrush textMutedBr(Gdiplus::Color(255, GetRValue(pal.textMuted), GetGValue(pal.textMuted), GetBValue(pal.textMuted)));
+            const float dpiScale = dpf(1.0f);
+            const int marginX = dp(UiMetrics::MARGIN_DIALOG);
+            const int contentW = std::max(dp(200), w - (marginX * 2));
 
-            g.DrawString(L"Проверка доступности ИИ (ChatGPT, Claude, Gemini, Copilot)",
-                -1, m_gpHeaderTitle.get(), Gdiplus::PointF(static_cast<float>(marginX), dpf(12.0f)), &textPriBr);
+            Gdiplus::SolidBrush textPriBr(ToGdip(pal.textPrimary));
+            Gdiplus::SolidBrush textSecBr(ToGdip(pal.textSecondary));
+            Gdiplus::SolidBrush textMutedBr(ToGdip(pal.textMuted));
+
+            Gdiplus::StringFormat sfNear;
+            sfNear.SetAlignment(Gdiplus::StringAlignmentNear);
+            sfNear.SetLineAlignment(Gdiplus::StringAlignmentCenter);
+            sfNear.SetTrimming(Gdiplus::StringTrimmingEllipsisCharacter);
+            sfNear.SetFormatFlags(Gdiplus::StringFormatFlagsNoWrap);
+
+            g.DrawString(L"Доступность ИИ-сервисов", -1, m_gpHeaderTitle.get(),
+                Gdiplus::RectF(static_cast<float>(marginX), dpf(static_cast<float>(HEADER_TITLE_Y)),
+                    static_cast<float>(contentW), dpf(static_cast<float>(HEADER_TITLE_H))),
+                &sfNear, &textPriBr);
 
             std::wstring ipSubtitle;
             std::wstring verdictTitle;
             std::wstring verdictSub;
             int completedCnt = 0;
             int totalCnt = 0;
-            bool hasBest = false;
-            bool checking = m_isChecking.load(std::memory_order_acquire);
+            bool hasBest = false, uncertain = false;
+            const bool checking = m_isChecking.load(std::memory_order_acquire);
 
             {
                 std::lock_guard<std::mutex> lock(m_mutex);
                 if (!m_clientIpFetched) {
-                    ipSubtitle = L"Текущий IP клиента: Определение...  |  Проверка напрямую с вашего IP через каждый DNS-сервер";
+                    ipSubtitle = L"Внешний IP: определение \u00B7 Страница и скрипт без входа в аккаунт";
                 } else if (m_clientIpInfo.valid && !m_clientIpInfo.ip.empty()) {
-                    std::wstring reg = m_clientIpInfo.country_code.empty() ? L"—" : utf8_to_wide(m_clientIpInfo.country_code);
-                    ipSubtitle = L"Текущий IP клиента: " + utf8_to_wide(m_clientIpInfo.ip) +
-                                 L" (Регион: " + reg + L")  |  Проверка напрямую с вашего IP через каждый DNS-сервер";
+                    std::wstring reg = m_clientIpInfo.country_code.empty() ? L"\u2014" : utf8_to_wide(m_clientIpInfo.country_code);
+                    ipSubtitle = L"Внешний IP: " + utf8_to_wide(m_clientIpInfo.ip) +
+                                 L" (" + reg + L") \u00B7 Страница и скрипт без входа в аккаунт";
                 } else {
-                    ipSubtitle = L"Текущий IP клиента: Не определен  |  Проверка напрямую с вашего IP через каждый DNS-сервер";
+                    ipSubtitle = L"Внешний IP: не определен \u00B7 Страница и скрипт без входа в аккаунт";
                 }
                 verdictTitle = m_verdictTitle;
                 verdictSub   = m_verdictSub;
                 completedCnt = m_completedCount;
                 totalCnt     = static_cast<int>(m_rows.size());
-                hasBest      = (m_bestRowIndex >= 0);
+                hasBest = m_bestRowIndex >= 0;
+                uncertain = !checking && !hasBest && std::any_of(m_rows.begin(), m_rows.end(),
+                    [](const auto& row) { return row.result.has_uncertain_result(); });
             }
 
-            Gdiplus::StringFormat sfSingle;
-            sfSingle.SetTrimming(Gdiplus::StringTrimmingEllipsisCharacter);
-            sfSingle.SetFormatFlags(Gdiplus::StringFormatFlagsNoWrap);
+            g.DrawString(ipSubtitle.c_str(), -1, m_gpMonoSmall.get(),
+                Gdiplus::RectF(static_cast<float>(marginX), dpf(static_cast<float>(HEADER_META_Y)),
+                    static_cast<float>(contentW), dpf(static_cast<float>(HEADER_META_H))),
+                &sfNear, &textMutedBr);
 
-            g.DrawString(ipSubtitle.c_str(), -1, m_gpHeaderSub.get(),
-                Gdiplus::RectF(static_cast<float>(marginX), dpf(36.0f), static_cast<float>(contentW), dpf(20.0f)), &sfSingle, &textSecBr);
+            // Verdict Card (single bright moment: signature 6px status dot + live 4px progress bar)
+            const float verdictY = dpf(static_cast<float>(VERDICT_CARD_Y));
+            const float verdictH = dpf(static_cast<float>(VERDICT_CARD_H));
+            const Gdiplus::RectF rcVerdict(static_cast<float>(marginX) + 0.5f, verdictY + 0.5f,
+                static_cast<float>(contentW) - 1.0f, verdictH - 1.0f);
+            DrawSurfaceCard(g, rcVerdict, dpf(CardRadius(m_uiStyle)), pal, m_isDarkMode, m_uiStyle, false, dpiScale);
 
-            // Verdict Card
-            Gdiplus::RectF rcVerdict(static_cast<float>(marginX), dpf(60.0f), static_cast<float>(contentW), dpf(66.0f));
-            Gdiplus::GraphicsPath vPath;
-            AddRoundedRect(vPath, rcVerdict, dpf(8.0f));
-            Gdiplus::SolidBrush cardBr(Gdiplus::Color(255, GetRValue(pal.cardBg), GetGValue(pal.cardBg), GetBValue(pal.cardBg)));
-            Gdiplus::Pen cardPen(Gdiplus::Color(255, GetRValue(pal.cardBorder), GetGValue(pal.cardBorder), GetBValue(pal.cardBorder)), 1.0f);
-            g.FillPath(&cardBr, &vPath);
-            g.DrawPath(&cardPen, &vPath);
+            const float cardPadX = dpf(static_cast<float>(UiMetrics::CARD_PAD));
+            const float cardInnerX = static_cast<float>(marginX) + cardPadX;
+            const float cardInnerW = std::max(dpf(40.0f), static_cast<float>(contentW) - cardPadX * 2.0f);
+            const bool showProgress = (checking && totalCnt > 0);
+            const float titleY = verdictY + dpf(showProgress ? static_cast<float>(UiMetrics::SPACE_8) : static_cast<float>(UiMetrics::SPACE_12));
+            const float titleH = dpf(static_cast<float>(UiMetrics::BODY_LINE_H));
+            const float subY   = titleY + titleH + dpf(static_cast<float>(UiMetrics::LABEL_GAP));
+            const float subH   = dpf(static_cast<float>(UiMetrics::LABEL_H));
 
-            Gdiplus::Color vTitleCol = hasBest
-                ? (m_isDarkMode ? Gdiplus::Color(255, 74, 222, 128) : Gdiplus::Color(255, 21, 128, 61))
-                : Gdiplus::Color(255, GetRValue(pal.textPrimary), GetGValue(pal.textPrimary), GetBValue(pal.textPrimary));
-            Gdiplus::SolidBrush vTitleBr(vTitleCol);
+            COLORREF vDotRef = pal.textMuted;
+            if (checking) {
+                vDotRef = pal.accentBlue;
+            } else if (hasBest) {
+                vDotRef = pal.accentGreen;
+            } else if (totalCnt > 0) {
+                vDotRef = uncertain ? pal.accentAmber : pal.accentRed;
+            }
+            const float dotD = dpf(static_cast<float>(UiMetrics::STATUS_DOT));
+            const float dotR = dotD * 0.5f;
+            Gdiplus::SolidBrush vDotBr(ToGdip(vDotRef));
+            g.FillEllipse(&vDotBr, cardInnerX, titleY + titleH * 0.5f - dotR, dotD, dotD);
 
-            g.DrawString(verdictTitle.c_str(), -1, m_gpHeaderBold.get(),
-                Gdiplus::RectF(static_cast<float>(marginX + dp(14)), dpf(69.0f), static_cast<float>(contentW - dp(28)), dpf(20.0f)), &sfSingle, &vTitleBr);
-            g.DrawString(verdictSub.c_str(), -1, m_gpHeaderSub.get(),
-                Gdiplus::RectF(static_cast<float>(marginX + dp(14)), dpf(92.0f), static_cast<float>(contentW - dp(28)), dpf(19.0f)), &sfSingle, &textSecBr);
+            const float titleTextX = cardInnerX + dotD + dpf(static_cast<float>(UiMetrics::ITEM_GAP));
+            g.DrawString(verdictTitle.c_str(), -1, m_gpBodySemibold.get(),
+                Gdiplus::RectF(titleTextX, titleY, std::max(dpf(40.0f), cardInnerW - (titleTextX - cardInnerX)), titleH),
+                &sfNear, &textPriBr);
+            g.DrawString(verdictSub.c_str(), -1, m_gpSmall.get(),
+                Gdiplus::RectF(cardInnerX, subY, cardInnerW, subH),
+                &sfNear, &textSecBr);
 
-            if (checking && totalCnt > 0) {
-                float progX = static_cast<float>(marginX + dp(14));
-                float progY = dpf(114.0f);
-                float progW = static_cast<float>(std::max(dp(40), contentW - dp(28)));
-                float progH = dpf(6.0f);
+            if (showProgress) {
+                const float progY = subY + subH + dpf(static_cast<float>(UiMetrics::LABEL_GAP));
+                const float progH = dpf(static_cast<float>(UiMetrics::SPACE_4));
+                const float progR = progH * 0.5f;
 
-                Gdiplus::RectF rcTrack(progX, progY, progW, progH);
+                Gdiplus::RectF rcTrack(cardInnerX, progY, cardInnerW, progH);
                 Gdiplus::GraphicsPath trackPath;
-                AddRoundedRect(trackPath, rcTrack, dpf(3.0f));
-                Gdiplus::SolidBrush trackBg(m_isDarkMode ? Gdiplus::Color(255, 38, 44, 56) : Gdiplus::Color(255, 226, 232, 240));
+                AddRoundedRect(trackPath, rcTrack, progR);
+                Gdiplus::SolidBrush trackBg(HairlineGdipColor(pal, 24));
                 g.FillPath(&trackBg, &trackPath);
 
-                float ratio = std::clamp(static_cast<float>(completedCnt) / static_cast<float>(totalCnt), 0.0f, 1.0f);
+                const float ratio = std::clamp(static_cast<float>(completedCnt) / static_cast<float>(totalCnt), 0.0f, 1.0f);
                 if (ratio > 0.01f) {
-                    float fillW = std::max(dpf(8.0f), progW * ratio);
-                    Gdiplus::RectF rcFill(progX, progY, fillW, progH);
+                    const float fillW = std::max(dpf(static_cast<float>(UiMetrics::SPACE_8)), cardInnerW * ratio);
+                    Gdiplus::RectF rcFill(cardInnerX, progY, fillW, progH);
                     Gdiplus::GraphicsPath fillPath;
-                    AddRoundedRect(fillPath, rcFill, dpf(3.0f));
-                    Gdiplus::SolidBrush fillBr(Gdiplus::Color(255, 34, 197, 94));
+                    AddRoundedRect(fillPath, rcFill, progR);
+                    Gdiplus::SolidBrush fillBr(ToGdip(pal.accentBlue));
                     g.FillPath(&fillBr, &fillPath);
                 }
             }
 
-            // Table Column Header Bar
-            int listH = std::max(dp(80), h - dp(166) - dp(38) - dp(16) - dp(14));
-            int rowStep = get_row_step();
-            bool needScroll = (totalCnt * rowStep) > listH;
-            int itemW = needScroll ? std::max(dp(200), contentW - dp(17)) : contentW;
+            // Table Column Header Bar (shared ColumnLayout guarantees exact alignment with list rows)
+            const int listH = std::max(dp(80), h - dp(LIST_TOP_BASE) - dp(UiMetrics::ROW_DEFAULT) - dp(UiMetrics::SPACE_20) - dp(UiMetrics::GROUP_GAP));
+            const int rowStep = get_row_step();
+            const bool needScroll = (totalCnt * rowStep) > listH;
+            const int itemW = needScroll ? std::max(dp(200), contentW - dp(UiMetrics::SCROLL_RESERVE)) : contentW;
+            const ColumnLayout cols = compute_columns(itemW);
 
-            float profileColW = std::max(dpf(220.0f), static_cast<float>(itemW) * 0.30f);
-            float totalColW   = dpf(74.0f);
-            float svcAreaW    = std::max(dpf(160.0f), static_cast<float>(itemW) - profileColW - totalColW - dpf(10.0f));
-            float svcColW     = svcAreaW / 4.0f;
+            const float hdrY = dpf(static_cast<float>(COL_HEADER_Y));
+            const float hdrH = dpf(static_cast<float>(COL_HEADER_H));
+            const float baseLeft = static_cast<float>(marginX);
 
-            float hdrY = dpf(138.0f);
-            float hdrH = dpf(22.0f);
+            g.DrawString(L"Профиль", -1, m_gpSmall.get(),
+                Gdiplus::RectF(baseLeft + cols.profileLeft, hdrY, std::max(dpf(40.0f), cols.profileRight - cols.profileLeft), hdrH),
+                &sfNear, &textMutedBr);
 
-            g.DrawString(L"DNS Профиль", -1, m_gpHeaderCol.get(),
-                Gdiplus::PointF(static_cast<float>(marginX + dp(14)), hdrY + dpf(2.0f)), &textMutedBr);
+            g.DrawString(L"ChatGPT", -1, m_gpSmall.get(), Gdiplus::RectF(baseLeft + cols.svcStart + 0.0f * cols.svcWidth, hdrY, cols.svcWidth, hdrH), &sfNear, &textMutedBr);
+            g.DrawString(L"Claude",  -1, m_gpSmall.get(), Gdiplus::RectF(baseLeft + cols.svcStart + 1.0f * cols.svcWidth, hdrY, cols.svcWidth, hdrH), &sfNear, &textMutedBr);
+            g.DrawString(L"Gemini",  -1, m_gpSmall.get(), Gdiplus::RectF(baseLeft + cols.svcStart + 2.0f * cols.svcWidth, hdrY, cols.svcWidth, hdrH), &sfNear, &textMutedBr);
+            g.DrawString(L"Copilot", -1, m_gpSmall.get(), Gdiplus::RectF(baseLeft + cols.svcStart + 3.0f * cols.svcWidth, hdrY, cols.svcWidth, hdrH), &sfNear, &textMutedBr);
 
-            Gdiplus::StringFormat fmtCenter;
-            fmtCenter.SetAlignment(Gdiplus::StringAlignmentCenter);
-            fmtCenter.SetLineAlignment(Gdiplus::StringAlignmentCenter);
+            Gdiplus::StringFormat sfFar;
+            sfFar.SetAlignment(Gdiplus::StringAlignmentFar);
+            sfFar.SetLineAlignment(Gdiplus::StringAlignmentCenter);
+            sfFar.SetFormatFlags(Gdiplus::StringFormatFlagsNoWrap);
+            g.DrawString(L"Итог / ср.", -1, m_gpSmall.get(),
+                Gdiplus::RectF(baseLeft + cols.totalLeft, hdrY, std::max(dpf(24.0f), cols.totalRight - cols.totalLeft), hdrH),
+                &sfFar, &textMutedBr);
 
-            float baseLeft = static_cast<float>(marginX);
-            g.DrawString(L"ChatGPT", -1, m_gpHeaderCol.get(), Gdiplus::RectF(baseLeft + profileColW + 0.0f * svcColW, hdrY, svcColW, hdrH), &fmtCenter, &textMutedBr);
-            g.DrawString(L"Claude",  -1, m_gpHeaderCol.get(), Gdiplus::RectF(baseLeft + profileColW + 1.0f * svcColW, hdrY, svcColW, hdrH), &fmtCenter, &textMutedBr);
-            g.DrawString(L"Gemini",  -1, m_gpHeaderCol.get(), Gdiplus::RectF(baseLeft + profileColW + 2.0f * svcColW, hdrY, svcColW, hdrH), &fmtCenter, &textMutedBr);
-            g.DrawString(L"Copilot", -1, m_gpHeaderCol.get(), Gdiplus::RectF(baseLeft + profileColW + 3.0f * svcColW, hdrY, svcColW, hdrH), &fmtCenter, &textMutedBr);
-            g.DrawString(L"Итог",    -1, m_gpHeaderCol.get(), Gdiplus::RectF(baseLeft + static_cast<float>(itemW) - totalColW, hdrY, totalColW, hdrH), &fmtCenter, &textMutedBr);
+            // Quiet hairline separating column headers from the list
+            const float divY = hdrY + hdrH;
+            Gdiplus::Pen divPen(HairlineGdipColor(pal), UiMetrics::HAIRLINE_PX * dpiScale);
+            g.DrawLine(&divPen, baseLeft, divY, baseLeft + static_cast<float>(contentW), divY);
         }
 
         BitBlt(hdc, 0, 0, w, h, hdcMem, 0, 0, SRCCOPY);
@@ -1446,14 +1507,28 @@ LRESULT AiCheckDialog::handle_message(HWND hWnd, UINT uMsg, WPARAM wParam, LPARA
     }
 
     case WM_APP_AI_CHECK_UPDATE: {
-        if (wParam == 1 && !m_isChecking.load(std::memory_order_acquire) && m_hBtnRecheck && IsWindow(m_hBtnRecheck)) {
+        if (wParam == 1) {
+            // Reorder only on the UI thread, after all result callbacks have finished.
+            RECT list{};
+            GetClientRect(m_hListWnd, &list);
+            {
+                std::lock_guard<std::mutex> lock(m_mutex);
+                m_isChecking.store(false, std::memory_order_release);
+                sort_rows_locked();
+                update_best_verdict_locked();
+                const int step = get_row_step();
+                const int top = m_selectedIndex * step;
+                if (top < m_scrollOffset || top + step > m_scrollOffset + list.bottom)
+                    m_scrollOffset = std::max(0, top - static_cast<int>(list.bottom) / 2);
+            }
             EnableWindow(m_hBtnRecheck, TRUE);
             SetWindowTextW(m_hBtnRecheck, L"Проверить заново");
             InvalidateRect(m_hBtnRecheck, nullptr, FALSE);
         }
+        update_apply_button();
         RECT rcClient = {};
         GetClientRect(hWnd, &rcClient);
-        RECT rcHeader = { 0, 0, rcClient.right, dp(166) };
+        RECT rcHeader = { 0, 0, rcClient.right, dp(LIST_TOP_BASE) };
         InvalidateRect(hWnd, &rcHeader, FALSE);
         if (m_hListWnd && IsWindow(m_hListWnd)) {
             InvalidateRect(m_hListWnd, nullptr, FALSE);
@@ -1524,6 +1599,12 @@ LRESULT AiCheckDialog::handle_list_message(HWND hWnd, UINT uMsg, WPARAM wParam, 
     case WM_GETDLGCODE:
         return DLGC_WANTARROWS;
 
+    case WM_SETFOCUS:
+    case WM_KILLFOCUS: {
+        InvalidateRect(hWnd, nullptr, FALSE);
+        return 0;
+    }
+
     case WM_ERASEBKGND:
         return 1;
 
@@ -1548,17 +1629,15 @@ LRESULT AiCheckDialog::handle_list_message(HWND hWnd, UINT uMsg, WPARAM wParam, 
         }
         HGDIOBJ oldBmp = SelectObject(hdcMem, hbmMem);
 
-        auto pal = GetPalette(m_isDarkMode);
-
-        HBRUSH hbrBg = CreateSolidBrush(pal.bg);
-        FillRect(hdcMem, &rc, hbrBg);
-        DeleteObject(hbrBg);
+        auto pal = GetPalette(m_isDarkMode, m_uiStyle);
 
         {
             Gdiplus::Graphics g(hdcMem);
             g.SetSmoothingMode(Gdiplus::SmoothingModeAntiAlias);
             g.SetPixelOffsetMode(Gdiplus::PixelOffsetModeHalf);
             g.SetTextRenderingHint(Gdiplus::TextRenderingHintClearTypeGridFit);
+
+            paint_child_harmonized_bg(g, hWnd, m_hWnd, rc, pal, m_isDarkMode, m_uiStyle);
 
             std::lock_guard<std::mutex> lock(m_mutex);
             int rowHeight = get_row_height();
@@ -1569,10 +1648,19 @@ LRESULT AiCheckDialog::handle_list_message(HWND hWnd, UINT uMsg, WPARAM wParam, 
             int maxScroll = needScroll ? (totalContentHeight - h) : 0;
             m_scrollOffset = std::clamp(m_scrollOffset, 0, maxScroll);
 
-            int scrollBarW = dp(7);
-            int scrollBarMarginRight = dp(4);
-            int scrollReserve = dp(17);
-            int itemW = needScroll ? std::max(dp(180), w - scrollReserve) : w;
+            const int scrollBarW = dp(UiMetrics::SCROLL_THUMB);
+            const int scrollReserve = dp(UiMetrics::SCROLL_RESERVE);
+            const int itemW = needScroll ? std::max(dp(180), w - scrollReserve) : w;
+            const bool listFocused = (GetFocus() == hWnd);
+
+            if (totalItems == 0 && m_gpSmall) {
+                Gdiplus::SolidBrush emptyBr(ToGdip(pal.textMuted));
+                Gdiplus::StringFormat fmtEmpty;
+                fmtEmpty.SetAlignment(Gdiplus::StringAlignmentCenter);
+                fmtEmpty.SetLineAlignment(Gdiplus::StringAlignmentCenter);
+                g.DrawString(L"Нет профилей с адресом IPv4 для проверки", -1, m_gpSmall.get(),
+                    Gdiplus::RectF(0.0f, 0.0f, static_cast<float>(w), static_cast<float>(h)), &fmtEmpty, &emptyBr);
+            }
 
             for (int i = 0; i < totalItems; ++i) {
                 int y = i * rowStep - m_scrollOffset;
@@ -1580,37 +1668,37 @@ LRESULT AiCheckDialog::handle_list_message(HWND hWnd, UINT uMsg, WPARAM wParam, 
 
                 bool isSelected = (i == m_selectedIndex);
                 bool isHovered  = (i == m_hoveredIndex);
-                draw_list_item(g, static_cast<size_t>(i), y, itemW, rowHeight, isSelected, isHovered);
+                draw_list_item(g, static_cast<size_t>(i), y, itemW, rowHeight, isSelected, isHovered, listFocused);
             }
 
             if (needScroll) {
-                float sbX = static_cast<float>(w - scrollBarMarginRight - scrollBarW);
-                float sbY = dpf(4.0f);
-                float sbH = std::max(dpf(20.0f), static_cast<float>(h) - dpf(8.0f));
+                const float sbX = static_cast<float>(w - scrollBarW);
+                const float sbY = dpf(static_cast<float>(UiMetrics::SPACE_4));
+                const float sbH = std::max(dpf(20.0f), static_cast<float>(h) - dpf(static_cast<float>(UiMetrics::SPACE_8)));
+                const float sbR = dpf(UiMetrics::RADIUS_SCROLL);
 
-                Gdiplus::SolidBrush trackBr(m_isDarkMode ? Gdiplus::Color(25, 255, 255, 255) : Gdiplus::Color(20, 0, 0, 0));
+                Gdiplus::SolidBrush trackBr(HairlineGdipColor(pal, 14));
                 Gdiplus::GraphicsPath trackPath;
-                AddRoundedRect(trackPath, Gdiplus::RectF(sbX, sbY, static_cast<float>(scrollBarW), sbH), dpf(3.5f));
+                AddRoundedRect(trackPath, Gdiplus::RectF(sbX, sbY, static_cast<float>(scrollBarW), sbH), sbR);
                 g.FillPath(&trackBr, &trackPath);
 
-                float thumbH = std::min(sbH, std::max(dpf(32.0f), (static_cast<float>(h) / static_cast<float>(totalContentHeight)) * sbH));
-                float scrollRatio = (maxScroll > 0) ? (static_cast<float>(m_scrollOffset) / static_cast<float>(maxScroll)) : 0.0f;
-                float thumbY = sbY + scrollRatio * (sbH - thumbH);
+                const float thumbH = std::min(sbH, std::max(dpf(static_cast<float>(UiMetrics::SPACE_32)),
+                    (static_cast<float>(h) / static_cast<float>(totalContentHeight)) * sbH));
+                const float scrollRatio = (maxScroll > 0) ? (static_cast<float>(m_scrollOffset) / static_cast<float>(maxScroll)) : 0.0f;
+                const float thumbY = sbY + scrollRatio * (sbH - thumbH);
 
                 Gdiplus::Color thumbColor;
-                if (m_isDarkMode) {
-                    if (m_isDraggingScroll) thumbColor = Gdiplus::Color(255, 120, 140, 175);
-                    else if (m_scrollThumbHovered) thumbColor = Gdiplus::Color(255, 95, 110, 135);
-                    else thumbColor = Gdiplus::Color(255, 65, 75, 95);
+                if (m_isDraggingScroll) {
+                    thumbColor = ToGdip(pal.textSecondary, 185);
+                } else if (m_scrollThumbHovered) {
+                    thumbColor = ToGdip(pal.textMuted, 165);
                 } else {
-                    if (m_isDraggingScroll) thumbColor = Gdiplus::Color(255, 130, 150, 180);
-                    else if (m_scrollThumbHovered) thumbColor = Gdiplus::Color(255, 160, 175, 195);
-                    else thumbColor = Gdiplus::Color(255, 200, 210, 222);
+                    thumbColor = ToGdip(pal.textMuted, 95);
                 }
 
                 Gdiplus::SolidBrush thumbBr(thumbColor);
                 Gdiplus::GraphicsPath thumbPath;
-                AddRoundedRect(thumbPath, Gdiplus::RectF(sbX, thumbY, static_cast<float>(scrollBarW), thumbH), dpf(3.5f));
+                AddRoundedRect(thumbPath, Gdiplus::RectF(sbX, thumbY, static_cast<float>(scrollBarW), thumbH), sbR);
                 g.FillPath(&thumbBr, &thumbPath);
             }
         }
@@ -1640,7 +1728,7 @@ LRESULT AiCheckDialog::handle_list_message(HWND hWnd, UINT uMsg, WPARAM wParam, 
         int totalContentHeight = totalItems * rowStep;
         bool needScroll = totalContentHeight > h;
         int maxScroll = needScroll ? (totalContentHeight - h) : 0;
-        int scrollReserve = dp(17);
+        int scrollReserve = dp(UiMetrics::SCROLL_RESERVE);
 
         if (m_isDraggingScroll) {
             if (needScroll) {
@@ -1719,7 +1807,7 @@ LRESULT AiCheckDialog::handle_list_message(HWND hWnd, UINT uMsg, WPARAM wParam, 
         int h = rc.bottom - rc.top;
 
         int rowStep = std::max(1, get_row_step());
-        int scrollReserve = dp(17);
+        int scrollReserve = dp(UiMetrics::SCROLL_RESERVE);
         bool startDrag = false;
         bool changed = false;
 
@@ -1759,6 +1847,7 @@ LRESULT AiCheckDialog::handle_list_message(HWND hWnd, UINT uMsg, WPARAM wParam, 
             }
         }
 
+        update_apply_button();
         if (startDrag) {
             SetCapture(hWnd);
         }
@@ -1790,9 +1879,9 @@ LRESULT AiCheckDialog::handle_list_message(HWND hWnd, UINT uMsg, WPARAM wParam, 
         int w = rc.right - rc.left;
         int h = rc.bottom - rc.top;
         int rowStep = std::max(1, get_row_step());
-        int scrollReserve = dp(17);
+        int scrollReserve = dp(UiMetrics::SCROLL_RESERVE);
 
-        bool applied = false;
+        bool sameSelection = false;
         {
             std::lock_guard<std::mutex> lock(m_mutex);
             int totalItems = static_cast<int>(m_rows.size());
@@ -1800,22 +1889,11 @@ LRESULT AiCheckDialog::handle_list_message(HWND hWnd, UINT uMsg, WPARAM wParam, 
             if (!needScroll || mx < w - scrollReserve) {
                 int contentY = my + m_scrollOffset;
                 int idx = (contentY >= 0) ? (contentY / rowStep) : -1;
-                if (idx >= 0 && idx < totalItems) {
-                    m_selectedIndex = idx;
-                    m_userChangedSelection = true;
-                    m_selectedProfileId = m_rows[static_cast<size_t>(idx)].profile.id;
-                    m_finished = true;
-                    applied = true;
-                }
+                // A completion can reorder rows between the two clicks.
+                sameSelection = idx >= 0 && idx == m_selectedIndex && contentY % rowStep < get_row_height();
             }
         }
-
-        if (applied) {
-            m_cancelFlag.store(true, std::memory_order_release);
-            if (m_hWnd && IsWindow(m_hWnd)) {
-                ShowWindow(m_hWnd, SW_HIDE);
-            }
-        }
+        if (sameSelection) on_apply();
         return 0;
     }
 
@@ -1862,7 +1940,10 @@ LRESULT AiCheckDialog::handle_list_message(HWND hWnd, UINT uMsg, WPARAM wParam, 
                     updated = true;
                 }
             }
-            if (updated) InvalidateRect(hWnd, nullptr, FALSE);
+            if (updated) {
+                update_apply_button();
+                InvalidateRect(hWnd, nullptr, FALSE);
+            }
             return 0;
         }
         if (wParam == VK_DOWN) {
@@ -1880,7 +1961,10 @@ LRESULT AiCheckDialog::handle_list_message(HWND hWnd, UINT uMsg, WPARAM wParam, 
                     updated = true;
                 }
             }
-            if (updated) InvalidateRect(hWnd, nullptr, FALSE);
+            if (updated) {
+                update_apply_button();
+                InvalidateRect(hWnd, nullptr, FALSE);
+            }
             return 0;
         }
         if (wParam == VK_PRIOR) {
@@ -1916,17 +2000,19 @@ LRESULT AiCheckDialog::handle_list_message(HWND hWnd, UINT uMsg, WPARAM wParam, 
         ScreenToClient(hWnd, &pt);
         RECT rc{};
         GetClientRect(hWnd, &rc);
+        int rowStep = std::max(1, get_row_step());
         int totalItems = 0;
         {
             std::lock_guard<std::mutex> lock(m_mutex);
             totalItems = static_cast<int>(m_rows.size());
         }
-        bool needScroll = (totalItems * get_row_step()) > (rc.bottom - rc.top);
-        if (needScroll && pt.x >= (rc.right - rc.left - dp(17))) {
-            SetCursor(LoadCursorW(nullptr, IDC_ARROW));
-        } else {
-            SetCursor(LoadCursorW(nullptr, IDC_HAND));
-        }
+        bool needScroll = (totalItems * rowStep) > (rc.bottom - rc.top);
+        int scrollReserve = dp(UiMetrics::SCROLL_RESERVE);
+        bool overScroll = needScroll && pt.x >= (rc.right - rc.left - scrollReserve);
+        int contentY = pt.y + m_scrollOffset;
+        int idx = (contentY >= 0) ? (contentY / rowStep) : -1;
+        bool overRow = !overScroll && idx >= 0 && idx < totalItems;
+        SetCursor(LoadCursorW(nullptr, overRow ? IDC_HAND : IDC_ARROW));
         return TRUE;
     }
 

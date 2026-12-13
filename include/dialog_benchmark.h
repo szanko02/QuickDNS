@@ -23,8 +23,8 @@ struct BenchmarkItem {
     std::string doh_template;
     int current_ping = -1;
     DnsQuality quality = DnsQuality::SlowOrDown;
-    std::wstring status_text = L"Ожидание...";
-    std::wstring quality_label = L"Ожидание";
+    std::wstring status_text = L"Ожидание";
+    std::wstring quality_label;
     std::vector<int> latency_history;
 
     int total_queries = 0;
@@ -56,13 +56,13 @@ struct BenchmarkItem {
         if (profile.is_dhcp) {
             current_ping = 0;
             quality = DnsQuality::Fast;
-            status_text = L"DHCP (Авто)";
+            status_text = L"Авто";
             quality_label = L"Провайдер";
         } else {
             current_ping = -1;
             quality = DnsQuality::Moderate;
-            status_text = L"Ожидание...";
-            quality_label = L"Ожидание";
+            status_text = L"Ожидание";
+            quality_label.clear();
         }
     }
 
@@ -108,14 +108,15 @@ public:
         HINSTANCE hInstance,
         const std::vector<DnsProfile>& profiles,
         const std::string& currentActiveId = "",
-        bool isDarkMode = true
+        bool isDarkMode = true,
+        UiStyle uiStyle = UiStyle::Graphite
     );
 
     int dp(int px) const;
     float dpf(float px) const;
 
 private:
-    BenchmarkDialog(HWND hParent, HINSTANCE hInstance, const std::vector<DnsProfile>& profiles, const std::string& currentActiveId, bool isDarkMode);
+    BenchmarkDialog(HWND hParent, HINSTANCE hInstance, const std::vector<DnsProfile>& profiles, const std::string& currentActiveId, bool isDarkMode, UiStyle uiStyle = UiStyle::Graphite);
     ~BenchmarkDialog();
 
     bool create_dialog_window();
@@ -126,6 +127,7 @@ private:
     int get_row_height() const;
     int get_row_gap() const;
     int get_row_step() const;
+    RECT get_verdict_invalidate_rect() const;
 
     void start_ping_worker();
     void stop_ping_worker();
@@ -161,31 +163,28 @@ private:
 
     UINT m_dpi = 96;
     bool m_isDarkMode = true;
+    UiStyle m_uiStyle = UiStyle::Graphite;
     bool m_domainEditFocused = false;
     bool m_domainEditHovered = false;
+    bool m_listFocused = false;
     RECT m_domainBoxRect{};
 
     HBRUSH m_hbrBg = nullptr;
     HBRUSH m_hbrCard = nullptr;
+    HBRUSH m_hbrInput = nullptr;
 
     HFONT m_hFontRegular = nullptr;
-    HFONT m_hFontBold = nullptr;
-    HFONT m_hFontHeader = nullptr;
-    HFONT m_hFontMonospace = nullptr;
+    HFONT m_hFontSemibold = nullptr;
     HFONT m_hFontSmall = nullptr;
-    HFONT m_hFontSmallBold = nullptr;
 
-    // Cached GDI+ Fonts
-    std::unique_ptr<Gdiplus::FontFamily> m_gpFontFamily;
-    std::unique_ptr<Gdiplus::FontFamily> m_gpDisplayFamily;
-    std::unique_ptr<Gdiplus::FontFamily> m_gpMonoFamily;
+    // Cached GDI+ Fonts (created via ui_palette.h helpers; weights 400 & 600 only)
     std::unique_ptr<Gdiplus::Font> m_gpHeaderTitle;
-    std::unique_ptr<Gdiplus::Font> m_gpHeaderSub;
-    std::unique_ptr<Gdiplus::Font> m_gpHeaderBold;
-    std::unique_ptr<Gdiplus::Font> m_gpFontTitle;
-    std::unique_ptr<Gdiplus::Font> m_gpFontSub;
-    std::unique_ptr<Gdiplus::Font> m_gpFontBadge;
-    std::unique_ptr<Gdiplus::Font> m_gpFontPing;
+    std::unique_ptr<Gdiplus::Font> m_gpBodyRegular;
+    std::unique_ptr<Gdiplus::Font> m_gpBodySemibold;
+    std::unique_ptr<Gdiplus::Font> m_gpSmallRegular;
+    std::unique_ptr<Gdiplus::Font> m_gpSmallSemibold;
+    std::unique_ptr<Gdiplus::Font> m_gpMonoPing;
+    std::unique_ptr<Gdiplus::Font> m_gpMonoMeta;
 
     // Domain & Presets Controls
     HWND m_hEditDomain = nullptr;

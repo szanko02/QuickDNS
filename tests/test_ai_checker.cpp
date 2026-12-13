@@ -1,4 +1,5 @@
 #include "ai_checker.h"
+#include "ai_http.h"
 
 #include <atomic>
 #include <chrono>
@@ -96,6 +97,11 @@ void test_parse_direct_a_record_and_bogon_filtering() {
 
     std::string ip = AiChecker::parse_dns_a_response(resp.data(), resp.size(), 0xABCD);
     TEST_CHECK(ip == "83.220.169.155", "Direct A-record response parsed as 83.220.169.155");
+
+    TEST_CHECK(AiChecker::parse_dns_a_response(resp.data(), resp.size(), 0xABCD, "ChatGPT.com.") == ip,
+               "Question comparison normalizes case and trailing dot");
+    TEST_CHECK(AiChecker::parse_dns_a_response(resp.data(), resp.size(), 0xABCD, "claude.ai").empty(),
+               "Matching transaction ID cannot substitute another domain");
 
     // Wrong TXID
     TEST_CHECK(AiChecker::parse_dns_a_response(resp.data(), resp.size(), 0x1111).empty(),
@@ -280,6 +286,156 @@ void test_parse_cname_plus_a_record_chain() {
     TEST_CHECK(truncated_ok, "All truncated DNS packet lengths (0 .. size-1) safely return empty string");
 }
 
+void test_service_http() {
+    using enum AiAccessStatus;
+    using enum AiService;
+    using ai_http::evaluate;
+    const std::string ok = "HTTP/1.1 200 OK\r\n\r\n";
+    const std::string redirect = "HTTP/1.1 302 Found\r\nLocation: ";
+    const std::string forbidden = "HTTP/1.1 403 Forbidden\r\n\r\n";
+    const std::string early = "HTTP/1.1 103 Early Hints\r\nLink: </faq>\r\n\r\n";
+    const std::string gemini = R"(<html><title>Gemini</title><a href="/faq">Help</a>)"
+        R"(<link rel="preload" href="https://gemini.gstatic.com/_/mss/boq-gemini-web-uiserver/_/js/k=BardChatUi.en_US/m=_b?wli=hint" as="script"></html>)";
+    const auto large = early + "HTTP/1.1 200 OK\r\nX-Test: " + std::string(32000, 'a') + "\r\n\r\n" + gemini;
+    TEST_CHECK(ai_http::should_retry("", true) && ai_http::should_retry("HTTP/1.1 200 OK\r\n", true),
+               "Retry a transport timeout or incomplete headers");
+    TEST_CHECK(!ai_http::should_retry("", false) && !ai_http::should_retry(forbidden, true) &&
+               !ai_http::should_retry(ok, true), "Do not retry certificate errors or completed HTTP headers");
+    TEST_CHECK(large.size() <= ai_http::max_response_bytes && evaluate(Gemini, large).script.has_value(),
+               "Large Gemini headers, early hints and a normal FAQ link are accepted");
+    TEST_CHECK(evaluate(Gemini, large.substr(0, 16384)).status == Inconclusive,
+               "A truncated header block does not prove a site is offline");
+    const auto oversized = "HTTP/1.1 200 OK\r\nX-Test: " + std::string(90000, 'a') + "\r\n\r\n" + gemini;
+    TEST_CHECK(oversized.size() < ai_http::max_header_bytes && evaluate(Gemini, oversized).script.has_value(),
+               "Large response headers leave room for the Gemini page");
+    TEST_CHECK(evaluate(Claude, "HTTP/1.1 200 OK\r\nCF-Mitigated:\tChallenge\r\n\r\n<html>Claude").detail == L"Антибот",
+               "Cloudflare challenge wins over HTML branding, independent of header whitespace");
+    TEST_CHECK(evaluate(Gemini, redirect + "/faq\r\n\r\n").status == Inconclusive,
+               "An FAQ redirect alone cannot establish regional restrictions");
+    TEST_CHECK(evaluate(Claude, redirect + "https://claude.com/app-unavailable-in-region#_\r\n\r\n").status == GeoBlocked,
+               "Claude explicit regional redirect");
+    TEST_CHECK(evaluate(ChatGPT, forbidden + R"({"code":"unsupported_country_region_territory"})").status == GeoBlocked,
+               "Explicit unsupported country error");
+    TEST_CHECK(evaluate(ChatGPT, forbidden + "Unable to load site").status == Inconclusive,
+               "Generic 403 is not proof of geoblocking");
+    TEST_CHECK(evaluate(Claude, ok + "<html><title>Just a moment...</title>Claude</html>").status == Inconclusive,
+               "Browser challenge returning 200 is not availability");
+    TEST_CHECK(evaluate(ChatGPT, "HTTP/1.1 403 Forbidden\r\nCF-Mitigated: challenge\r\n\r\n").detail == L"Антибот",
+               "Challenge header is recognized");
+    TEST_CHECK(evaluate(Copilot, "HTTP/1.1 429 Too Many Requests\r\n\r\n").detail == L"HTTP 429",
+               "Rate limit has a distinct HTTP label");
+    TEST_CHECK(evaluate(Claude, "HTTP/1.1 503 Service Unavailable\r\n\r\n").status == Inconclusive,
+               "Upstream failure is not a transport failure");
+    TEST_CHECK(evaluate(ChatGPT, ok + "loc=NL\n").status != Available,
+               "A CDN country trace is not a service page");
+    TEST_CHECK(evaluate(Claude, ok + "<html>Login to the WiFi network</html>").status == Inconclusive,
+               "An unrelated 200 page cannot count as a service");
+    TEST_CHECK(evaluate(Copilot, redirect + "https://copilot.com/\r\n\r\n").follow_copilot &&
+               evaluate(Copilot, redirect + "https://copilot.com/\r\n\r\n").status != Available,
+               "Copilot migration requires confirmation at the destination");
+    TEST_CHECK(!evaluate(Copilot, redirect + "https://copilot.com.example.org/\r\n\r\n").follow_copilot &&
+               !evaluate(Copilot, redirect + "http://copilot.com/\r\n\r\n").follow_copilot &&
+               !evaluate(Claude, redirect + "https://copilot.com/\r\n\r\n").follow_copilot,
+               "Only the known HTTPS migration may request another probe");
+    TEST_CHECK(evaluate(Copilot, ok + "<!DOCTYPE html><title>Microsoft Copilot</title>").detail == L"Только сайт",
+               "Copilot destination is recognized");
+    const auto chunked = "HTTP/1.1 200 OK\r\nTransfer-Encoding: chunked\r\n\r\n"
+                         "A;test=1\r\n<html>Chat\r\nA\r\nGPT</html>\r\n0\r\n\r\n";
+    TEST_CHECK(evaluate(ChatGPT, chunked).detail == L"Только сайт", "Service name split across HTTP chunks");
+    TEST_CHECK(evaluate(ChatGPT, ok + "<html>ChatGPT is not available in your country</html>").status == GeoBlocked,
+               "Regional notice overrides the service name");
+}
+
+void test_application_scripts() {
+    using enum AiAccessStatus;
+    using enum AiService;
+    using ai_http::evaluate;
+    using ai_http::evaluate_script;
+    const std::string ok = "HTTP/1.1 200 OK\r\n\r\n<html>";
+    const std::string path = "/_/mss/boq-gemini-web-uiserver/_/js/k=Gemini.EN/x=A:b;C:D/m=_b";
+    const auto gemini = evaluate(Gemini, ok + "Gemini<LINK href='https://gemini.gstatic.com" +
+                                  path + "?wli=hint' AS = 'script'>");
+    TEST_CHECK(gemini.status != Available && gemini.script && gemini.script->host == "gemini.gstatic.com" &&
+               gemini.script->path == path, "Gemini preload preserves case and excludes page-specific hint");
+    const auto chat = evaluate(ChatGPT, ok + R"(ChatGPT<script src="/unauth-mweb/scripts/polyfill.js"></script>)"
+                               R"(<script async src="/unauth-mweb/assets/client-BC.js"></script>)", "chatgpt.com");
+    TEST_CHECK(chat.script && chat.script->path == "/unauth-mweb/assets/client-BC.js" &&
+               chat.script->host == "chatgpt.com", "Select an application script on the same origin");
+    const auto copilot = evaluate(Copilot, ok + "Copilot<script src='https://res.cdn.office.net/officehub/"
+                                  "bundles/client-locale-redirect-123.js'></script>", "copilot.com");
+    TEST_CHECK(copilot.script && copilot.script->host == "res.cdn.office.net", "Copilot destination script");
+    const std::string claude = "Claude<link rel='modulepreload' href='/_next/static/client.js'>";
+    TEST_CHECK(evaluate(Claude, ok + claude, "claude.ai").script.has_value(), "Claude module preload");
+    const auto challenge = evaluate(Claude, "HTTP/1.1 403 Forbidden\r\ncf-mitigated: challenge\r\n\r\n<html>" +
+                                    claude, "claude.ai");
+    TEST_CHECK(!challenge.script && challenge.detail == L"Антибот", "Never fetch a challenge script");
+    for (const auto* url : {"//chatgpt.com/assets/test.js", "http://chatgpt.com/assets/test.js",
+             "https://chatgpt.com.evil.test/assets/test.js", "/assets/../bad.js", "/assets/a\r\nX-Header:b.js",
+             "https://chatgpt.com@evil.test/assets/test.js", "/assets/script.js?data=abc.js",
+             "https://claude.ai/assets/test.js"}) {
+        TEST_CHECK(!evaluate(ChatGPT, ok + "ChatGPT<script src='" + url + "'>", "chatgpt.com").script,
+                   "Ignore unsafe or unrelated script sources");
+    }
+    TEST_CHECK(!evaluate(ChatGPT, ok + "ChatGPT<!--<script src='/assets/test.js'>-->"
+                         "<link rel='stylesheet' href='/assets/test.js'>", "chatgpt.com").script,
+               "Comments and stylesheets are not scripts");
+    const std::string js = "HTTP/1.1 200 OK\r\nContent-Type: Application/JavaScript; charset=utf-8\r\n\r\n";
+    const auto valid = js + "window.application = function() {};";
+    TEST_CHECK(evaluate_script(valid, false).status == Available, "Verified page script");
+    TEST_CHECK(evaluate_script("HTTP/1.1 200 OK\r\nContent-Type: text/javascript\r\nContent-Length: 8192\r\n\r\n"
+                               "window.application = function() {};", false).status == Unstable &&
+               evaluate_script(js + "OK", false).status == Unstable, "Truncated script and placeholder text");
+    TEST_CHECK(evaluate_script(valid, true).status == Unstable, "Successful retry remains visible");
+    TEST_CHECK(evaluate_script("HTTP/1.1 403 Forbidden\r\nCf-Mitigated: challenge\r\n\r\n", false).detail ==
+               L"Антибот", "CDN challenge");
+    TEST_CHECK(evaluate_script(js, false).status == Unstable &&
+               evaluate_script(js + "  <html>denied", false).status == Unstable &&
+               evaluate_script("HTTP/1.1 200 OK\r\nContent-Type: text/html\r\n\r\nblocked", false).status == Unstable &&
+               evaluate_script("HTTP/1.1 302 Found\r\nLocation: https://other.test/\r\n\r\n", false).status == Unstable,
+               "Empty, HTML and redirected script responses cannot confirm access");
+}
+
+void test_ranking_and_completion() {
+    ProfileAiCheckResult a, b;
+    a.available_count = b.available_count = 2;
+    a.avg_latency_ms = 80;
+    b.avg_latency_ms = 210;
+    TEST_CHECK(AiChecker::ranks_before(a, b) && !AiChecker::ranks_before(b, a), "Faster profile wins ties");
+    b.available_count = 3;
+    TEST_CHECK(AiChecker::ranks_before(b, a), "Coverage takes priority over latency");
+    b.available_count = 2;
+    a.avg_latency_ms = -1;
+    TEST_CHECK(AiChecker::ranks_before(b, a), "An unknown time is not faster");
+    TEST_CHECK(!AiChecker::ranks_before(a, a), "Equal results retain their order");
+    a.chatgpt.status = AiAccessStatus::Inconclusive;
+    a.chatgpt.latency_ms = 10;
+    a.claude.status = AiAccessStatus::Available;
+    a.claude.latency_ms = 160;
+    a.gemini.status = AiAccessStatus::Unstable;
+    a.gemini.latency_ms = 1;
+    TEST_CHECK(a.has_uncertain_result(), "Partial access must not be presented as a hard failure");
+    AiChecker::aggregate_profile_result(a);
+    TEST_CHECK(a.available_count == 1 && a.avg_latency_ms == 160, "Unconfirmed pages do not improve scores");
+
+    std::vector<DnsProfile> profiles(20);
+    for (size_t i = 0; i < profiles.size(); ++i) profiles[i].id = std::to_string(i);
+    std::vector<int> callbacks(profiles.size());
+    const auto results = AiChecker::check_profiles(profiles, "", nullptr, [&](size_t i, const auto& result) {
+        if (result.profile_id == profiles[i].id) ++callbacks[i];
+    });
+    bool complete = results.size() == profiles.size();
+    for (size_t i = 0; i < results.size(); ++i)
+        complete &= callbacks[i] == 1 && results[i].copilot.status == AiAccessStatus::DnsFailed;
+    TEST_CHECK(complete, "Every worker finishes before the result vector is returned");
+    std::atomic<bool> cancel{false};
+    int count = 0;
+    AiChecker::check_profiles(profiles, "", &cancel, [&](size_t, const auto&) {
+        ++count;
+        cancel = true;
+    });
+    TEST_CHECK(count == 1, "Cancellation during the first callback suppresses later callbacks");
+}
+
 void test_profile_result_aggregation_and_cancellation() {
     // Case 1: All 4 services Available
     ProfileAiCheckResult r1;
@@ -366,6 +522,9 @@ int main() {
     test_parse_direct_a_record_and_bogon_filtering();
     test_malformed_and_pointer_loop_packets();
     test_parse_cname_plus_a_record_chain();
+    test_service_http();
+    test_application_scripts();
+    test_ranking_and_completion();
     test_profile_result_aggregation_and_cancellation();
 
     std::cout << "========================================" << std::endl;

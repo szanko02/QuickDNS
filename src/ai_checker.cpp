@@ -19,6 +19,9 @@
 #include <bcrypt.h>
 
 #include "ai_checker.h"
+#include "ai_http.h"
+#include <charconv>
+#include <limits>
 #include "smartdns_verifier.h"
 #include "app_updater.h"
 #include "encoding_utils.h"
@@ -41,6 +44,7 @@
 #include <future>
 #include <mutex>
 #include <sstream>
+#include <string_view>
 #include <thread>
 
 using QuickDns::Encoding::utf8_to_wide;
@@ -49,7 +53,7 @@ namespace {
 
 constexpr size_t kInitialTlsBufferSize = 32768;
 constexpr size_t kMaxTlsBufferSize     = 131072; // 128 KB cap per probe
-constexpr size_t kMaxHttpPlaintextSize = 16384;
+constexpr size_t kMaxBootstrapResponseSize = 16384;
 constexpr int    kCancelPollSliceMs    = 50;
 
 char ascii_lower(char c) noexcept {
@@ -182,68 +186,11 @@ bool decode_dns_name(
         }
         for (size_t i = 0; i < len; ++i) {
             char ch = static_cast<char>(packet[cur + 1 + i]);
+            if (ch == '.' || ch == 0) return false;
             out_name.push_back(ascii_lower(ch));
         }
         cur += 1 + len;
     }
-}
-
-bool is_geo_blocked_country(const std::string& code) {
-    std::string cc = to_upper_ascii(trim_ascii(code));
-    return (cc == "RU" || cc == "BY" || cc == "IR" || cc == "CN" ||
-            cc == "KP" || cc == "SY" || cc == "CU");
-}
-
-bool is_direct_google_ip(const std::string& ip) {
-    uint8_t a = 0, b = 0, c = 0, d = 0;
-    if (!quickdns::AiChecker::parse_ipv4_octets(ip, a, b, c, d)) return false;
-    (void)c;
-    (void)d;
-    if (a == 142 && (b == 250 || b == 251)) return true; // 142.250.0.0/15
-    if (a == 172 && (b == 217 || b == 253)) return true; // 172.217.0.0/16, 172.253.0.0/16
-    if (a == 173 && b == 194) return true;               // 173.194.0.0/16
-    if (a == 192 && (b == 178 || b == 179)) return true; // 192.178.0.0/15
-    if (a == 216 && (b == 58 || b == 239)) return true;  // 216.58.0.0/16, 216.239.0.0/16
-    if (a == 74 && b == 125) return true;                // 74.125.0.0/16
-    if (a == 64 && b == 233) return true;                // 64.233.0.0/16
-    if (a == 108 && b == 177) return true;               // 108.177.0.0/16
-    if (a == 209 && b == 85) return true;                // 209.85.0.0/16
-    return false;
-}
-
-bool is_direct_microsoft_akamai_ip(const std::string& ip) {
-    uint8_t a = 0, b = 0, c = 0, d = 0;
-    if (!quickdns::AiChecker::parse_ipv4_octets(ip, a, b, c, d)) return false;
-    (void)d;
-
-    // Microsoft Edge / Azure Front Door / Bing Front End
-    if (a == 13 && b == 107) return true;                // 13.107.0.0/16
-    if (a == 150 && b == 171) return true;               // 150.171.0.0/16
-    if (a == 204 && b == 79 && c == 197) return true;    // 204.79.197.0/24
-
-    // Akamai Edge ranges serving copilot.microsoft.com (avoiding broad /8s)
-    if (a == 23 && (b <= 15 ||                           // 23.0.0.0/12
-                    (b >= 32 && b <= 63) ||              // 23.32.0.0/11
-                    (b >= 64 && b <= 67) ||              // 23.64.0.0/14
-                    (b >= 72 && b <= 79) ||              // 23.72.0.0/13
-                    (b >= 192 && b <= 223))) {           // 23.192.0.0/11
-        return true;
-    }
-    if (a == 104 && (b >= 64 && b <= 127)) return true;  // 104.64.0.0/10
-    if (a == 96 && (b == 6 || b == 7)) return true;      // 96.6.0.0/15
-    if (a == 96 && (b == 16 || b == 17)) return true;    // 96.16.0.0/15
-    if (a == 173 && (b == 222 || b == 223)) return true; // 173.222.0.0/15
-    if (a == 72 && (b == 246 || b == 247)) return true;  // 72.246.0.0/15
-    if (a == 2 && (b >= 16 && b <= 23)) return true;     // 2.16.0.0/13
-    if (a == 184 && ((b >= 24 && b <= 31) ||
-                     (b == 50 || b == 51) ||
-                     (b >= 84 && b <= 87))) {            // 184.24/13, 184.50/15, 184.84/14
-        return true;
-    }
-    if (a == 95 && (b == 100 || b == 101)) return true;  // 95.100.0.0/15
-    if (a == 92 && (b == 122 || b == 123)) return true;  // 92.122.0.0/15
-    if (a == 88 && b == 221) return true;                // 88.221.0.0/16
-    return false;
 }
 
 struct TraceParseResult {
@@ -283,23 +230,29 @@ bool is_valid_ip_literal(const std::string& ip) {
 struct HttpsProbeResult {
     bool tcp_connected = false;
     bool tls_ok = false;
+    bool transport_interrupted = false;
+    bool timed_out = false;
     int http_status = 0;
     int latency_ms = -1;
-    std::string headers;
+    std::string raw;
+    bool challenged = false;
     std::string location;
+    std::string mime;
+    int64_t content_length = -1;
     std::string body;
     std::wstring error_detail;
 };
 
 struct HttpStreamInspection {
     bool complete_headers = false;
+    bool challenged = false;
+    bool chunked = false;
     int http_status = 0;
     int64_t content_length = -1;
-    size_t header_start = 0;
-    size_t header_end = 0;
     size_t body_start = 0;
     size_t received_body_len = 0;
     std::string location;
+    std::string mime;
 };
 
 int parse_status_code_from_header_block(const std::string& header_block) {
@@ -372,8 +325,6 @@ HttpStreamInspection inspect_http_stream(const std::string& raw) {
 
         info.complete_headers = true;
         info.http_status = code;
-        info.header_start = pos;
-        info.header_end = hdr_end;
         info.body_start = hdr_end + 4;
         info.received_body_len = raw.size() - info.body_start;
 
@@ -385,6 +336,12 @@ HttpStreamInspection inspect_http_stream(const std::string& raw) {
             std::string lower = to_lower_ascii(trimmed);
             if (lower.rfind("location:", 0) == 0) {
                 info.location = trim_ascii(trimmed.substr(9));
+            } else if (lower.starts_with("content-type:")) {
+                info.mime = trim_ascii(lower.substr(13, lower.find(';', 13) - 13));
+            } else if (lower.rfind("cf-mitigated:", 0) == 0) {
+                info.challenged = trim_ascii(lower.substr(13)) == "challenge";
+            } else if (lower.rfind("transfer-encoding:", 0) == 0) {
+                info.chunked = trim_ascii(lower.substr(18)) == "chunked";
             } else if (lower.rfind("content-length:", 0) == 0) {
                 info.content_length = parse_strict_content_length(trimmed.substr(15));
             }
@@ -398,16 +355,41 @@ void parse_http_response(const std::string& raw, HttpsProbeResult& out) {
     HttpStreamInspection info = inspect_http_stream(raw);
     if (!info.complete_headers) {
         out.http_status = 0;
-        out.headers.clear();
+        out.challenged = false;
         out.location.clear();
         out.body.clear();
         return;
     }
 
     out.http_status = info.http_status;
-    out.headers = raw.substr(info.header_start, info.header_end - info.header_start);
+    out.challenged = info.challenged;
     out.location = info.location;
-    out.body = raw.substr(info.body_start);
+    out.mime = info.mime;
+    out.content_length = info.chunked ? -1 : info.content_length;
+    if (!info.chunked) {
+        out.body = raw.substr(info.body_start, static_cast<size_t>(info.content_length));
+        return;
+    }
+
+    // Decode the bounded prefix even if the last chunk extends past our sample.
+    out.body.clear();
+    size_t pos = info.body_start;
+    while (pos < raw.size()) {
+        const size_t end = raw.find("\r\n", pos);
+        if (end == std::string::npos) break;
+        size_t limit = end;
+        const auto line = std::string_view(raw).substr(pos, end - pos);
+        if (auto ext = line.find(';'); ext != std::string_view::npos) limit = pos + ext;
+        size_t n = 0;
+        auto [ptr, error] = std::from_chars(raw.data() + pos, raw.data() + limit, n, 16);
+        if (error != std::errc{} || ptr != raw.data() + limit || n == 0) break;
+        pos = end + 2;
+        out.body.append(raw, pos, n);
+        if (n >= raw.size() - pos) break;
+        pos += n;
+        if (raw.compare(pos, 2, "\r\n") != 0) break;
+        pos += 2;
+    }
 }
 
 int remaining_ms(std::chrono::steady_clock::time_point deadline) noexcept {
@@ -695,7 +677,8 @@ HttpsProbeResult https_probe_ip(
     const std::string& host_sni,
     const std::string& path,
     int timeout_ms,
-    const std::atomic<bool>* cancel_flag = nullptr)
+    const std::atomic<bool>* cancel_flag = nullptr,
+    bool script = false)
 {
     HttpsProbeResult result;
     if (is_cancelled(cancel_flag)) {
@@ -755,8 +738,11 @@ HttpsProbeResult https_probe_ip(
             if (cw == ConnectWaitResult::Cancelled) {
                 result.error_detail = L"Отменено";
             } else if (cw == ConnectWaitResult::Timeout) {
+                result.transport_interrupted = true;
+                result.timed_out = true;
                 result.error_detail = L"Тайм-аут TCP";
             } else if (so_err == WSAECONNRESET) {
+                result.transport_interrupted = true;
                 result.error_detail = L"Сброс соединения TCP";
             } else {
                 result.error_detail = L"Отказ соединения TCP";
@@ -811,6 +797,8 @@ HttpsProbeResult https_probe_ip(
             break;
         }
         if (remaining_ms(deadline) <= 0) {
+            result.transport_interrupted = true;
+            result.timed_out = true;
             result.error_detail = L"Тайм-аут TLS";
             break;
         }
@@ -831,6 +819,8 @@ HttpsProbeResult https_probe_ip(
                 cancel_flag
             );
             if (got <= 0) {
+                result.transport_interrupted = got != -3;
+                result.timed_out = got == -1;
                 result.error_detail = classify_recv_failure_detail(got);
                 break;
             }
@@ -956,8 +946,9 @@ HttpsProbeResult https_probe_ip(
         "GET " + path + " HTTP/1.1\r\n"
         "Host: " + host_sni + "\r\n"
         "User-Agent: Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/131.0.0.0 Safari/537.36\r\n"
-        "Accept: text/html,application/xhtml+xml,*/*\r\n"
+        "Accept: " + (script ? "*/*" : "text/html,application/xhtml+xml,*/*") + "\r\n"
         "Accept-Language: en-US,en;q=0.9\r\n"
+        "Accept-Encoding: identity\r\n"
         "Connection: close\r\n\r\n";
 
     size_t req_offset = 0;
@@ -1018,11 +1009,13 @@ HttpsProbeResult https_probe_ip(
     }
 
     std::string plaintext;
-    plaintext.reserve(kMaxHttpPlaintextSize);
+    plaintext.reserve(32768);
+    HttpStreamInspection response;
+    size_t read_limit = quickdns::ai_http::max_response_bytes;
     bool need_more_cipher = (in_used == 0);
     bool latency_recorded = false;
 
-    while (plaintext.size() < kMaxHttpPlaintextSize) {
+    while (plaintext.size() < read_limit) {
         if (is_cancelled(cancel_flag)) {
             if (plaintext.empty()) {
                 result.tls_ok = false;
@@ -1032,6 +1025,7 @@ HttpsProbeResult https_probe_ip(
         }
         int rem = remaining_ms(deadline);
         if (rem <= 0) {
+            result.timed_out = true;
             break;
         }
 
@@ -1047,8 +1041,7 @@ HttpsProbeResult https_probe_ip(
             }
 
             int read_wait = rem;
-            HttpStreamInspection pre_check = inspect_http_stream(plaintext);
-            if (pre_check.complete_headers && plaintext.size() >= pre_check.body_start) {
+            if (response.complete_headers && response.received_body_len >= 4096) {
                 read_wait = std::min(rem, 200);
             }
 
@@ -1060,6 +1053,8 @@ HttpsProbeResult https_probe_ip(
                 cancel_flag
             );
             if (got <= 0) {
+                result.transport_interrupted = got != -3;
+                result.timed_out = got == -1;
                 if (plaintext.empty() && got != 0) {
                     result.error_detail = classify_recv_failure_detail(got);
                 }
@@ -1112,9 +1107,7 @@ HttpsProbeResult https_probe_ip(
                     latency_recorded = true;
                 }
                 size_t to_append = dec_bufs[i].cbBuffer;
-                if (plaintext.size() + to_append > kMaxHttpPlaintextSize) {
-                    to_append = kMaxHttpPlaintextSize - plaintext.size();
-                }
+                to_append = std::min(to_append, read_limit - plaintext.size());
                 plaintext.append(static_cast<const char*>(dec_bufs[i].pvBuffer), to_append);
             } else if (dec_bufs[i].BufferType == SECBUFFER_EXTRA && dec_bufs[i].cbBuffer > 0) {
                 extra_buf = &dec_bufs[i];
@@ -1286,8 +1279,20 @@ HttpsProbeResult https_probe_ip(
         }
 
         // Fast-exit checks once final HTTP headers and needed body are present
-        HttpStreamInspection post_check = inspect_http_stream(plaintext);
-        if (post_check.complete_headers) {
+        if (!response.complete_headers) {
+            response = inspect_http_stream(plaintext);
+            if (!response.complete_headers && plaintext.size() >= quickdns::ai_http::max_header_bytes) break;
+            if (response.body_start > quickdns::ai_http::max_header_bytes) break;
+            if (response.complete_headers) {
+                read_limit = response.body_start + (script ? quickdns::ai_http::script_sample_bytes
+                                                           : quickdns::ai_http::max_body_bytes);
+                if (plaintext.size() > read_limit) plaintext.resize(read_limit);
+            }
+        }
+        if (response.complete_headers) {
+            response.received_body_len = plaintext.size() - response.body_start;
+            const auto& post_check = response;
+            if (response.challenged) break;
             if (path == "/cdn-cgi/trace") {
                 if (post_check.http_status != 200) {
                     break;
@@ -1312,11 +1317,14 @@ HttpsProbeResult https_probe_ip(
     closesocket(sock);
 
     if (!plaintext.empty()) {
-        parse_http_response(plaintext, result);
+        result.raw = std::move(plaintext);
+        if (path != "/cdn-cgi/trace") return result;
+        parse_http_response(result.raw, result);
         if (result.http_status == 0 && result.error_detail.empty()) {
             result.error_detail = L"Неполный ответ HTTP";
         }
     } else if (result.error_detail.empty()) {
+        result.transport_interrupted = true;
         result.error_detail = L"Пустой ответ HTTP";
     }
 
@@ -1507,7 +1515,7 @@ std::vector<std::string> query_dns_over_tcp(
     }
 
     closesocket(sock);
-    return quickdns::AiChecker::parse_dns_all_a_responses(resp_buf.data(), resp_buf.size(), txid);
+    return quickdns::AiChecker::parse_dns_all_a_responses(resp_buf.data(), resp_buf.size(), txid, domain);
 }
 
 constexpr size_t kMaxDohReplyBytes = 4096;
@@ -1784,7 +1792,7 @@ std::string schannel_raw_exchange(
     plaintext.reserve(4096);
     bool need_more_cipher = (in_used == 0);
 
-    while (plaintext.size() < kMaxHttpPlaintextSize && !is_cancelled(cancel_flag)) {
+    while (plaintext.size() < kMaxBootstrapResponseSize && !is_cancelled(cancel_flag)) {
         int rem = remaining_ms(deadline);
         if (rem <= 0) break;
 
@@ -1829,7 +1837,7 @@ std::string schannel_raw_exchange(
             if (dec_bufs[i].BufferType == SECBUFFER_DATA &&
                 dec_bufs[i].cbBuffer > 0 &&
                 dec_bufs[i].pvBuffer != nullptr) {
-                size_t to_append = std::min<size_t>(dec_bufs[i].cbBuffer, kMaxHttpPlaintextSize - plaintext.size());
+                size_t to_append = std::min<size_t>(dec_bufs[i].cbBuffer, kMaxBootstrapResponseSize - plaintext.size());
                 plaintext.append(static_cast<const char*>(dec_bufs[i].pvBuffer), to_append);
             } else if (dec_bufs[i].BufferType == SECBUFFER_EXTRA && dec_bufs[i].cbBuffer > 0) {
                 extra_buf = &dec_bufs[i];
@@ -1949,7 +1957,7 @@ std::string resolve_via_bootstrap_ip(
             (static_cast<uint8_t>(dot_raw[0]) << 8) | static_cast<uint8_t>(dot_raw[1]));
         if (dns_len >= 12 && dot_raw.size() >= static_cast<size_t>(2 + dns_len)) {
             std::string ip = quickdns::AiChecker::parse_dns_a_response(
-                reinterpret_cast<const uint8_t*>(dot_raw.data() + 2), dns_len, txid);
+                reinterpret_cast<const uint8_t*>(dot_raw.data() + 2), dns_len, txid, domain);
             if (!ip.empty()) {
                 return ip;
             }
@@ -1977,7 +1985,7 @@ std::string resolve_via_bootstrap_ip(
             parse_http_response(https_raw, parsed);
             if (parsed.http_status == 200 && parsed.body.size() >= 12) {
                 std::string ip = quickdns::AiChecker::parse_dns_a_response(
-                    reinterpret_cast<const uint8_t*>(parsed.body.data()), parsed.body.size(), txid);
+                    reinterpret_cast<const uint8_t*>(parsed.body.data()), parsed.body.size(), txid, domain);
                 if (!ip.empty()) {
                     return ip;
                 }
@@ -2045,21 +2053,192 @@ bool crack_doh_host_and_path(
     return true;
 }
 
-struct ThreadPoolGuard {
-    std::vector<std::thread>& threads;
-    explicit ThreadPoolGuard(std::vector<std::thread>& t) noexcept : threads(t) {}
-    ~ThreadPoolGuard() {
-        for (auto& th : threads) {
-            if (th.joinable()) {
-                th.join();
-            }
-        }
-    }
-};
-
 } // anonymous namespace
 
 namespace quickdns {
+
+bool ai_http::should_retry(const std::string& raw, bool transport_interrupted) {
+    if (raw.empty()) return transport_interrupted;
+    // A server decision (including a browser challenge) is final.
+    return raw.size() < max_header_bytes && raw.starts_with("HTTP/") &&
+           raw.find("\r\n\r\n") == std::string::npos;
+}
+
+namespace {
+
+// Only fetch known static application paths, never a URL supplied by an arbitrary redirect.
+std::optional<ai_http::Script> application_script(AiService service, const std::string& page_host,
+                                                  std::string_view url) {
+    // Gemini appends a per-page wli hint. Fetch only the versioned static path.
+    if (service == AiService::Gemini) url = url.substr(0, url.find("?wli="));
+    if (url.empty() || url.size() > 8192 || url.find("..") != url.npos ||
+        url.find_first_of("\\%?#@\"'<>") != url.npos ||
+        std::any_of(url.begin(), url.end(), [](unsigned char ch) { return ch <= 32 || ch >= 127; }))
+        return {};
+    std::string host = page_host;
+    if (url.starts_with("https://")) {
+        url.remove_prefix(8);
+        const auto slash = url.find('/');
+        if (slash == url.npos) return {};
+        host = to_lower_ascii(std::string(url.substr(0, slash)));
+        url.remove_prefix(slash);
+    }
+    if (!url.starts_with('/') || url.starts_with("//")) return {};
+    const bool assets = url.starts_with("/assets/") || url.starts_with("/_next/static/");
+    bool allowed = false;
+    switch (service) {
+    case AiService::ChatGPT:
+        allowed = (host == "chatgpt.com" || host == "cdn.oaistatic.com") &&
+            (assets || url.starts_with("/unauth-mweb/assets/") || url.starts_with("/cdn/assets/"));
+        break;
+    case AiService::Claude:
+        allowed = (host == "claude.ai" || host == "assets.claude.ai") && assets;
+        break;
+    case AiService::Gemini:
+        if ((host == "gemini.gstatic.com" || host == "www.gstatic.com") &&
+            url.starts_with("/_/mss/boq-gemini-web-uiserver/_/js/"))
+            return ai_http::Script{host, std::string(url)};
+        break;
+    case AiService::Copilot:
+        allowed = ((host == "copilot.com" || host == "copilot.microsoft.com") && assets) ||
+            (host == "res.cdn.office.net" && url.starts_with("/officehub/bundles/client-"));
+        break;
+    }
+    if (!allowed || !url.ends_with(".js")) return {};
+    return ai_http::Script{host, std::string(url)};
+}
+
+// Read quoted attributes from actual script and preload tags in the bounded HTML sample.
+// Match markup case-insensitively while retaining the original case of asset paths.
+std::optional<ai_http::Script> find_script(AiService service, const std::string& host,
+                                          std::string_view html, std::string_view lower) {
+    constexpr std::string_view space = " \t\r\n\f";
+    size_t pos = 0;
+    while ((pos = lower.find('<', pos)) != lower.npos) {
+        ++pos;
+        if (lower.substr(pos).starts_with("!--")) {
+            pos = lower.find("-->", pos + 3);
+            if (pos == lower.npos) break;
+            pos += 3;
+            continue;
+        }
+        const auto start = lower.find_first_of(" \t\r\n\f>", pos);
+        if (start == lower.npos) break;
+        const auto tag = lower.substr(pos, start - pos);
+        if (tag != "script" && tag != "link") continue;
+        const auto end = lower.find('>', start);
+        if (end == lower.npos) break;
+        std::string_view url;
+        bool script = tag == "script";
+        auto attrs = lower.substr(start, end - start);
+        for (size_t i = 0; i < attrs.size();) {
+            i = attrs.find_first_not_of(space, i);
+            if (i == attrs.npos) break;
+            const auto key_end = attrs.find_first_of("= \t\r\n\f", i);
+            if (key_end == attrs.npos) break;
+            const auto key = attrs.substr(i, key_end - i);
+            i = attrs.find_first_not_of(space, key_end);
+            if (i == attrs.npos) break;
+            if (attrs[i] != '=') continue;
+            i = attrs.find_first_not_of(space, i + 1);
+            if (i == attrs.npos) break;
+            if (attrs[i] != '"' && attrs[i] != '\'') {
+                i = attrs.find_first_of(space, i);
+                continue;
+            }
+            const auto last = attrs.find(attrs[i], i + 1);
+            if (last == attrs.npos) break;
+            const auto value = attrs.substr(i + 1, last - i - 1);
+            if (key == (tag == "script" ? "src" : "href"))
+                url = html.substr(start + i + 1, value.size());
+            if ((key == "as" && value == "script") || (key == "rel" && value == "modulepreload"))
+                script = true;
+            i = last + 1;
+        }
+        if (script) {
+            if (auto resource = application_script(service, host, url)) return resource;
+        }
+        pos = end + 1;
+        if (tag == "script") pos = lower.find("</script", pos);
+    }
+    return {};
+}
+
+} // namespace
+
+ai_http::Decision ai_http::evaluate(AiService service, const std::string& raw,
+                                    const std::string& page_host) {
+    HttpsProbeResult response;
+    parse_http_response(raw, response);
+    const int code = response.http_status;
+    if (!code && raw.starts_with("HTTP/")) return {AiAccessStatus::Inconclusive, L"Неполный"};
+    if (!code) return {AiAccessStatus::Unreachable, L"Нет HTTP"};
+
+    const auto body = to_lower_ascii(response.body);
+    const auto location = to_lower_ascii(response.location);
+    const auto target = location.substr(0, location.find_first_of("?#"));
+    const bool redirect = code == 301 || code == 302 || code == 303 || code == 307 || code == 308;
+    auto has = [&](const char* marker) { return body.find(marker) != std::string::npos; };
+    if (response.challenged ||
+        has("<title>just a moment") || has("window._cf_chl_opt") || has("<title>attention required")) {
+        return {AiAccessStatus::Inconclusive, L"Антибот"};
+    }
+    // A generic denial, legal restriction or help link does not identify a country block.
+    if ((redirect && (target.ends_with("/app-unavailable-in-region") ||
+                      target.ends_with("/unsupported_country") || location.find("error=unsupported_country") != std::string::npos)) ||
+        has("unsupported_country") || has("unavailable in your region") ||
+        has("not available in your region") || has("not available in your country") ||
+        has("not supported in your country") || has("isn't currently supported in your country")) {
+        return {AiAccessStatus::GeoBlocked, L"Геоблок"};
+    }
+    if (redirect) {
+        // Only this known migration may trigger a second request. Never pass an
+        // arbitrary Location, including its query parameters, to the resolver.
+        bool migration = service == AiService::Copilot &&
+            (target == "https://copilot.com/" || target == "https://copilot.com");
+        return {AiAccessStatus::Inconclusive, L"Редирект", migration};
+    }
+    if (code != 200) return {AiAccessStatus::Inconclusive, L"HTTP " + std::to_wstring(code)};
+    if (has("unable to load site") || has("<title>access denied") || has("<title>error")) {
+        return {AiAccessStatus::Inconclusive, L"Отказ"};
+    }
+    bool recognized = false;
+    switch (service) {
+    case AiService::ChatGPT: recognized = has("chatgpt") || has("oaiusercontent.com"); break;
+    case AiService::Claude:  recognized = has("claude") || has("anthropic.com"); break;
+    case AiService::Gemini:  recognized = has("gemini") || has("bard-web"); break;
+    case AiService::Copilot: recognized = has("copilot"); break;
+    }
+    if (!recognized || (!has("<html") && !has("<!doctype html")))
+        return {AiAccessStatus::Inconclusive, L"Неясно"};
+    return {AiAccessStatus::Inconclusive, L"Только сайт", false,
+            find_script(service, page_host, response.body, body)};
+}
+
+ai_http::Decision ai_http::evaluate_script(const std::string& raw, bool retried) {
+    HttpsProbeResult response;
+    parse_http_response(raw, response);
+    const auto sample = trim_ascii(response.body);
+    if (response.challenged || (sample.starts_with('<') &&
+        to_lower_ascii(sample).find("<title>just a moment") != std::string::npos))
+        return {AiAccessStatus::Inconclusive, L"Антибот"};
+    // A one-line error or a connection cut mid-sample is not evidence of an application bundle.
+    if (response.http_status != 200 ||
+        (response.mime != "application/javascript" && response.mime != "text/javascript" &&
+         response.mime != "application/x-javascript") ||
+        (response.content_length >= 0 &&
+         response.body.size() < std::min(script_sample_bytes, static_cast<size_t>(response.content_length))) ||
+        sample.size() < 32 || sample.front() == '<' || sample.find_first_of("({;=") == std::string::npos)
+        return {AiAccessStatus::Unstable, L"Сбой скрипта"};
+    if (retried) return {AiAccessStatus::Unstable, L"Нестабильно"};
+    return {AiAccessStatus::Available, L"Сайт и скрипт"};
+}
+
+bool AiChecker::ranks_before(const ProfileAiCheckResult& a, const ProfileAiCheckResult& b) {
+    if (a.available_count != b.available_count) return a.available_count > b.available_count;
+    const auto latency = [](int ms) { return ms > 0 ? ms : std::numeric_limits<int>::max(); };
+    return latency(a.avg_latency_ms) < latency(b.avg_latency_ms);
+}
 
 bool AiChecker::parse_ipv4_octets(const std::string& ip_str, uint8_t& a, uint8_t& b, uint8_t& c, uint8_t& d) {
     a = b = c = d = 0;
@@ -2215,7 +2394,8 @@ std::vector<uint8_t> AiChecker::build_dns_a_query(uint16_t txid, const std::stri
 std::vector<std::string> AiChecker::parse_dns_all_a_responses(
     const uint8_t* packet,
     size_t packet_len,
-    uint16_t expected_txid)
+    uint16_t expected_txid,
+    const std::string& expected_domain)
 {
     std::vector<std::string> valid_ips;
     if (!packet || packet_len < 12) {
@@ -2239,29 +2419,21 @@ std::vector<std::string> AiChecker::parse_dns_all_a_responses(
 
     uint16_t qdcount = static_cast<uint16_t>((static_cast<uint16_t>(packet[4]) << 8) | packet[5]);
     uint16_t ancount = static_cast<uint16_t>((static_cast<uint16_t>(packet[6]) << 8) | packet[7]);
-    if (qdcount == 0 || ancount == 0) {
+    if (qdcount != 1 || ancount == 0) {
         return valid_ips;
     }
 
     size_t offset = 12;
     std::string qname;
-    for (uint16_t q = 0; q < qdcount; ++q) {
-        std::string cur_qname;
-        if (!decode_dns_name(packet, packet_len, packet_len, offset, cur_qname)) {
-            return {};
-        }
-        if (offset + 4 > packet_len) {
-            return {};
-        }
-        uint16_t qtype = static_cast<uint16_t>((static_cast<uint16_t>(packet[offset]) << 8) | packet[offset + 1]);
-        uint16_t qclass = static_cast<uint16_t>((static_cast<uint16_t>(packet[offset + 2]) << 8) | packet[offset + 3]);
-        offset += 4;
-        if (q == 0) {
-            if (qtype != 1 || qclass != 1 || cur_qname.empty()) {
-                return {};
-            }
-            qname = std::move(cur_qname);
-        }
+    if (!decode_dns_name(packet, packet_len, packet_len, offset, qname) ||
+        qname.empty() || offset + 4 > packet_len) return {};
+    if (packet[offset] != 0 || packet[offset + 1] != 1 ||
+        packet[offset + 2] != 0 || packet[offset + 3] != 1) return {}; // A, IN
+    offset += 4;
+    if (!expected_domain.empty()) {
+        auto expected = to_lower_ascii(expected_domain);
+        if (expected.back() == '.') expected.pop_back();
+        if (qname != expected) return {};
     }
 
     struct ParsedCname {
@@ -2363,8 +2535,9 @@ std::vector<std::string> AiChecker::parse_dns_all_a_responses(
     return valid_ips;
 }
 
-std::string AiChecker::parse_dns_a_response(const uint8_t* packet, size_t packet_len, uint16_t expected_txid) {
-    auto all = parse_dns_all_a_responses(packet, packet_len, expected_txid);
+std::string AiChecker::parse_dns_a_response(const uint8_t* packet, size_t packet_len, uint16_t expected_txid,
+                                            const std::string& expected_domain) {
+    auto all = parse_dns_all_a_responses(packet, packet_len, expected_txid, expected_domain);
     if (all.empty()) {
         return "";
     }
@@ -2593,7 +2766,7 @@ std::vector<std::string> AiChecker::resolve_domain_all_via_dns(
                 break;
             }
 
-            auto ips = parse_dns_all_a_responses(recv_buf, static_cast<size_t>(received), txid);
+            auto ips = parse_dns_all_a_responses(recv_buf, static_cast<size_t>(received), txid, domain);
             if (!ips.empty()) {
                 closesocket(sock);
                 return ips;
@@ -2727,7 +2900,7 @@ std::string AiChecker::resolve_domain_via_doh(
             if (statusCode == 200) {
                 std::vector<uint8_t> body;
                 if (read_winhttp_dns_body(hReqPost, body, cancel_flag)) {
-                    resolved_ip = parse_dns_a_response(body.data(), body.size(), txid);
+                    resolved_ip = parse_dns_a_response(body.data(), body.size(), txid, domain);
                 }
             }
         }
@@ -2780,7 +2953,7 @@ std::string AiChecker::resolve_domain_via_doh(
                     if (statusCode == 200) {
                         std::vector<uint8_t> body;
                         if (read_winhttp_dns_body(hReqGet, body, cancel_flag)) {
-                            resolved_ip = parse_dns_a_response(body.data(), body.size(), txid);
+                            resolved_ip = parse_dns_a_response(body.data(), body.size(), txid, domain);
                         }
                     }
                 }
@@ -2797,283 +2970,120 @@ std::string AiChecker::resolve_domain_via_doh(
 AiServiceCheckResult AiChecker::check_single_service(
     const std::string& dns_server_ip,
     AiService service,
-    const std::string& client_country_code,
+    const std::string& /*client_country_code*/,
     int timeout_ms,
     const std::atomic<bool>* cancel_flag,
-    const std::string& doh_url)
+    const std::string& doh_url,
+    const std::string& secondary_ip)
 {
     AiServiceCheckResult res;
     res.service = service;
-    res.status = AiAccessStatus::Pending;
-    res.latency_ms = -1;
-
-    if (is_cancelled(cancel_flag)) {
-        res.status = AiAccessStatus::Unreachable;
-        res.detail = L"Отменено";
-        return res;
-    }
+    res.status = AiAccessStatus::Unreachable;
+    res.detail = L"Отменено";
+    if (is_cancelled(cancel_flag)) return res;
 
     std::string domain;
+    std::string path = "/";
     switch (service) {
         case AiService::ChatGPT: domain = "chatgpt.com"; break;
-        case AiService::Claude:  domain = "claude.ai"; break;
-        case AiService::Gemini:  domain = "gemini.google.com"; break;
+        case AiService::Claude:  domain = "claude.ai"; path = "/login"; break;
+        case AiService::Gemini:  domain = "gemini.google.com"; path = "/app"; break;
         case AiService::Copilot: domain = "copilot.microsoft.com"; break;
     }
 
-    int safe_timeout = std::max(300, timeout_ms);
-    if (!dns_server_ip.empty()) {
-        int max_udp_wait = doh_url.empty() ? 1200 : 850;
-        int dns_timeout = std::min(max_udp_wait, std::max(400, safe_timeout / 2));
-        res.resolved_ip = resolve_domain_via_dns(dns_server_ip, domain, dns_timeout, cancel_flag);
-    }
-    if (is_cancelled(cancel_flag)) {
-        res.status = AiAccessStatus::Unreachable;
-        res.detail = L"Отменено";
-        return res;
-    }
-    if (res.resolved_ip.empty() && !doh_url.empty()) {
-        int doh_timeout = std::max(1200, std::min(2500, safe_timeout));
-        res.resolved_ip = resolve_domain_via_doh(doh_url, domain, doh_timeout, cancel_flag);
-        if (res.resolved_ip.empty() && !dns_server_ip.empty() && !is_cancelled(cancel_flag)) {
-            std::wstring host_w;
-            std::string host_u8;
+    const int safe_timeout = std::max(300, timeout_ms);
+    const int dns_timeout = std::min(doh_url.empty() ? 1200 : 850, std::max(400, safe_timeout / 2));
+    const auto resolve = [&](const std::string& host) {
+        auto ips = resolve_domain_all_via_dns(dns_server_ip, host, dns_timeout, cancel_flag);
+        if (ips.empty() && !secondary_ip.empty() && secondary_ip != dns_server_ip && !is_cancelled(cancel_flag)) {
+            ips = resolve_domain_all_via_dns(secondary_ip, host, dns_timeout, cancel_flag);
+            if (!ips.empty()) res.used_secondary = true;
+        }
+        if (!ips.empty() || doh_url.empty() || is_cancelled(cancel_flag)) return ips;
+
+        auto ip = resolve_domain_via_doh(doh_url, host, std::clamp(safe_timeout, 1200, 2500), cancel_flag);
+        if (ip.empty() && !dns_server_ip.empty() && !is_cancelled(cancel_flag)) {
+            std::wstring host_w, path_w;
+            std::string host_u8, path_u8;
             INTERNET_PORT port = 443;
-            std::wstring path_w;
-            std::string path_u8;
-            if (crack_doh_host_and_path(doh_url, host_w, host_u8, port, path_w, path_u8)) {
-                res.resolved_ip = resolve_via_bootstrap_ip(
-                    dns_server_ip, host_u8, path_u8, domain, std::min(2000, safe_timeout), cancel_flag);
+            if (crack_doh_host_and_path(doh_url, host_w, host_u8, port, path_w, path_u8) && port == 443) {
+                ip = resolve_via_bootstrap_ip(dns_server_ip, host_u8, path_u8, host,
+                                              std::min(2000, safe_timeout), cancel_flag);
             }
         }
-    }
-    if (is_cancelled(cancel_flag)) {
-        res.status = AiAccessStatus::Unreachable;
-        res.detail = L"Отменено";
-        return res;
-    }
-    if (res.resolved_ip.empty()) {
-        res.status = AiAccessStatus::DnsFailed;
-        res.detail = L"Нет ответа DNS";
-        return res;
-    }
+        if (!ip.empty()) {
+            ips.push_back(ip);
+            res.used_encrypted_dns = true;
+        }
+        return ips;
+    };
 
-    std::string client_cc = to_upper_ascii(trim_ascii(client_country_code));
-
-    if (service == AiService::ChatGPT) {
-        auto trace_probe = https_probe_ip(res.resolved_ip, "chatgpt.com", "/cdn-cgi/trace", safe_timeout, cancel_flag);
-        if (!trace_probe.tcp_connected || !trace_probe.tls_ok) {
-            res.status = AiAccessStatus::Unreachable;
-            res.detail = trace_probe.error_detail.empty() ? L"Тайм-аут TLS" : trace_probe.error_detail;
+    for (int hop = 0; hop < 2; ++hop) {
+        auto ips = resolve(domain);
+        if (is_cancelled(cancel_flag)) return res;
+        if (ips.empty()) {
+            res.status = AiAccessStatus::DnsFailed;
+            res.detail = L"Сбой DNS";
+            res.resolved_ip.clear();
             return res;
         }
-        res.latency_ms = trace_probe.latency_ms;
 
-        if (trace_probe.http_status == 200) {
-            auto trace = parse_cdn_cgi_trace(trace_probe.body);
-            if (trace.has_loc) {
-                if (is_geo_blocked_country(trace.loc)) {
-                    res.status = AiAccessStatus::GeoBlocked;
-                    res.detail = L"Гео-блок (" + utf8_to_wide(trace.loc) + L")";
-                } else {
-                    res.status = AiAccessStatus::Available;
-                    res.detail = L"Доступен (" + std::to_wstring(res.latency_ms) + L" мс, " + utf8_to_wide(trace.loc) + L")";
+        res.resolved_ip = ips.front();
+        auto probe = https_probe_ip(res.resolved_ip, domain, path, safe_timeout, cancel_flag);
+        if (is_cancelled(cancel_flag)) return res;
+        // SmartDNS often supplies just one IP. Allow one retry even in that case.
+        if (ai_http::should_retry(probe.raw, probe.transport_interrupted)) {
+            res.retried_https = true;
+            if (ips.size() > 1) {
+                res.resolved_ip = ips[1];
+            } else if (!res.used_secondary && !res.used_encrypted_dns &&
+                       !secondary_ip.empty() && secondary_ip != dns_server_ip) {
+                // A responding DNS server can still return a stalled SmartDNS gateway.
+                const auto backup = resolve_domain_all_via_dns(secondary_ip, domain, dns_timeout, cancel_flag);
+                if (is_cancelled(cancel_flag)) return res;
+                for (const auto& ip : backup) {
+                    if (ip == res.resolved_ip) continue;
+                    res.resolved_ip = ip;
+                    res.used_secondary = true;
+                    break;
                 }
-                return res;
             }
+            probe = https_probe_ip(res.resolved_ip, domain, path, safe_timeout, cancel_flag);
+            if (is_cancelled(cancel_flag)) return res;
         }
-
-        if (is_cancelled(cancel_flag)) {
-            res.status = AiAccessStatus::Unreachable;
-            res.detail = L"Отменено";
-            return res;
-        }
-
-        // Fallback for custom SNI proxies that do not expose /cdn-cgi/trace
-        auto root_probe = https_probe_ip(res.resolved_ip, "chatgpt.com", "/", safe_timeout, cancel_flag);
-        if (!root_probe.tcp_connected || !root_probe.tls_ok) {
-            res.status = AiAccessStatus::Unreachable;
-            res.detail = root_probe.error_detail.empty() ? L"Тайм-аут TLS" : root_probe.error_detail;
-            return res;
-        }
-        if (root_probe.latency_ms > 0) {
-            res.latency_ms = root_probe.latency_ms;
-        }
-
-        std::string body_low = to_lower_ascii(root_probe.body);
-        std::string loc_low = to_lower_ascii(root_probe.location);
-        if (root_probe.http_status == 403 || root_probe.http_status == 451 ||
-            body_low.find("unsupported_country") != std::string::npos ||
-            body_low.find("unable to load site") != std::string::npos ||
-            loc_low.find("unsupported_country") != std::string::npos) {
-            res.status = AiAccessStatus::GeoBlocked;
-            res.detail = L"Гео-блок";
-        } else if (root_probe.http_status == 200 || root_probe.http_status == 301 ||
-                   root_probe.http_status == 302 || root_probe.http_status == 303 ||
-                   root_probe.http_status == 307 || root_probe.http_status == 308) {
-            res.status = AiAccessStatus::Available;
-            res.detail = L"Доступен (" + std::to_wstring(res.latency_ms) + L" мс)";
-        } else {
-            res.status = AiAccessStatus::Unreachable;
-            res.detail = (root_probe.http_status > 0)
-                ? (L"Ошибка HTTP " + std::to_wstring(root_probe.http_status))
-                : L"Недоступен";
-        }
-        return res;
-    }
-
-    if (service == AiService::Claude) {
-        auto trace_probe = https_probe_ip(res.resolved_ip, "claude.ai", "/cdn-cgi/trace", safe_timeout, cancel_flag);
-        if (!trace_probe.tcp_connected || !trace_probe.tls_ok) {
-            res.status = AiAccessStatus::Unreachable;
-            res.detail = trace_probe.error_detail.empty() ? L"Тайм-аут TLS" : trace_probe.error_detail;
-            return res;
-        }
-        res.latency_ms = trace_probe.latency_ms;
-
-        if (trace_probe.http_status == 200) {
-            auto trace = parse_cdn_cgi_trace(trace_probe.body);
-            if (trace.has_loc) {
-                if (is_geo_blocked_country(trace.loc)) {
-                    res.status = AiAccessStatus::GeoBlocked;
-                    res.detail = L"Гео-блок (" + utf8_to_wide(trace.loc) + L")";
-                } else {
-                    res.status = AiAccessStatus::Available;
-                    res.detail = L"Доступен (" + std::to_wstring(res.latency_ms) + L" мс, " + utf8_to_wide(trace.loc) + L")";
-                }
-                return res;
-            }
-        }
-
-        if (is_cancelled(cancel_flag)) {
-            res.status = AiAccessStatus::Unreachable;
-            res.detail = L"Отменено";
-            return res;
-        }
-
-        // Fallback: GET /login
-        auto login_probe = https_probe_ip(res.resolved_ip, "claude.ai", "/login", safe_timeout, cancel_flag);
-        if (!login_probe.tcp_connected || !login_probe.tls_ok) {
-            res.status = AiAccessStatus::Unreachable;
-            res.detail = login_probe.error_detail.empty() ? L"Тайм-аут TLS" : login_probe.error_detail;
-            return res;
-        }
-        if (login_probe.latency_ms > 0) {
-            res.latency_ms = login_probe.latency_ms;
-        }
-
-        std::string body_low = to_lower_ascii(login_probe.body);
-        std::string loc_low = to_lower_ascii(login_probe.location);
-        if (login_probe.http_status == 403 || login_probe.http_status == 451 ||
-            loc_low.find("app-unavailable-in-region") != std::string::npos ||
-            body_low.find("app-unavailable-in-region") != std::string::npos ||
-            body_low.find("unavailable in your region") != std::string::npos) {
-            res.status = AiAccessStatus::GeoBlocked;
-            res.detail = L"Гео-блок";
-        } else if (login_probe.http_status == 200 || login_probe.http_status == 301 ||
-                   login_probe.http_status == 302 || login_probe.http_status == 303 ||
-                   login_probe.http_status == 307 || login_probe.http_status == 308) {
-            res.status = AiAccessStatus::Available;
-            res.detail = L"Доступен (" + std::to_wstring(res.latency_ms) + L" мс)";
-        } else {
-            res.status = AiAccessStatus::Unreachable;
-            res.detail = (login_probe.http_status > 0)
-                ? (L"Ошибка HTTP " + std::to_wstring(login_probe.http_status))
-                : L"Недоступен";
-        }
-        return res;
-    }
-
-    if (service == AiService::Gemini) {
-        auto probe = https_probe_ip(res.resolved_ip, "gemini.google.com", "/app", safe_timeout, cancel_flag);
-        if (!probe.tcp_connected || !probe.tls_ok) {
-            res.status = AiAccessStatus::Unreachable;
-            res.detail = probe.error_detail.empty() ? L"Тайм-аут TLS" : probe.error_detail;
-            return res;
-        }
-        res.latency_ms = probe.latency_ms;
-
-        std::string loc_low = to_lower_ascii(probe.location);
-        std::string body_low = to_lower_ascii(probe.body);
-
-        bool has_faq_redirect =
-            (loc_low.find("/faq") != std::string::npos) ||
-            (loc_low.find("support.google.com") != std::string::npos) ||
-            (body_low.find("gemini.google.com/faq") != std::string::npos) ||
-            (body_low.find("\"/faq") != std::string::npos) ||
-            (body_low.find("'/faq") != std::string::npos) ||
-            (body_low.find("isn't currently supported") != std::string::npos) ||
-            (body_low.find("not currently supported") != std::string::npos);
-
-        bool direct_google_from_blocked_region =
-            is_geo_blocked_country(client_cc) && is_direct_google_ip(res.resolved_ip);
-
-        if (probe.http_status == 403 || probe.http_status == 451 || has_faq_redirect || direct_google_from_blocked_region) {
-            res.status = AiAccessStatus::GeoBlocked;
-            if (direct_google_from_blocked_region && !client_cc.empty()) {
-                res.detail = L"Гео-блок (" + utf8_to_wide(client_cc) + L")";
+        if (!probe.tls_ok || probe.raw.empty()) {
+            if (probe.timed_out) {
+                res.status = AiAccessStatus::Inconclusive;
+                res.detail = L"Тайм-аут";
             } else {
-                res.detail = L"Гео-блок";
+                res.detail = probe.error_detail.empty() ? L"Нет ответа" : probe.error_detail;
             }
-        } else if (probe.http_status == 200 || probe.http_status == 301 ||
-                   probe.http_status == 302 || probe.http_status == 303 ||
-                   probe.http_status == 307 || probe.http_status == 308) {
-            res.status = AiAccessStatus::Available;
-            res.detail = L"Доступен (" + std::to_wstring(res.latency_ms) + L" мс)";
-        } else {
-            res.status = AiAccessStatus::Unreachable;
-            res.detail = (probe.http_status > 0)
-                ? (L"Ошибка HTTP " + std::to_wstring(probe.http_status))
-                : L"Недоступен";
+            return res;
         }
-        return res;
-    }
-
-    // AiService::Copilot
-    auto probe = https_probe_ip(res.resolved_ip, "copilot.microsoft.com", "/", safe_timeout, cancel_flag);
-    if (!probe.tcp_connected || !probe.tls_ok) {
-        res.status = AiAccessStatus::Unreachable;
-        res.detail = probe.error_detail.empty() ? L"Тайм-аут TLS" : probe.error_detail;
-        return res;
-    }
-    res.latency_ms = probe.latency_ms;
-
-    std::string loc_low = to_lower_ascii(probe.location);
-    std::string body_low = to_lower_ascii(probe.body);
-
-    bool loc_blocked =
-        (loc_low.find("unsupported") != std::string::npos) ||
-        (loc_low.find("unavailable") != std::string::npos) ||
-        (loc_low.find("blocked") != std::string::npos) ||
-        (loc_low.find("denied") != std::string::npos) ||
-        (loc_low.find("cn.bing.com") != std::string::npos);
-
-    bool body_blocked =
-        (body_low.find("not available in your region") != std::string::npos) ||
-        (body_low.find("unavailable in your region") != std::string::npos) ||
-        (body_low.find("access denied") != std::string::npos) ||
-        (probe.body.find("\xE3\x82\xB5\xE3\x83\xBC\xE3\x83\x93\xE3\x82\xB9\xE3\x81\xAF\xE3\x81\x94\xE5\x88\xA9\xE7\x94\xA8\xE3\x81\x84\xE3\x81\x9F\xE3\x81\xA0\xE3\x81\x91\xE3\x81\xBE\xE3\x81\x9B\xE3\x82\x93") != std::string::npos);
-
-    bool direct_ms_from_blocked_region =
-        is_geo_blocked_country(client_cc) && is_direct_microsoft_akamai_ip(res.resolved_ip);
-
-    if (probe.http_status == 403 || probe.http_status == 451 || loc_blocked || body_blocked || direct_ms_from_blocked_region) {
-        res.status = AiAccessStatus::GeoBlocked;
-        if (direct_ms_from_blocked_region && !client_cc.empty()) {
-            res.detail = L"Гео-блок (" + utf8_to_wide(client_cc) + L")";
-        } else {
-            res.detail = L"Гео-блок";
+        auto decision = ai_http::evaluate(service, probe.raw, domain);
+        if (decision.follow_copilot && hop == 0) {
+            domain = "copilot.com";
+            continue;
         }
-    } else if (probe.http_status == 200 || probe.http_status == 301 ||
-               probe.http_status == 302 || probe.http_status == 303 ||
-               probe.http_status == 307 || probe.http_status == 308) {
-        res.status = AiAccessStatus::Available;
-        res.detail = L"Доступен (" + std::to_wstring(res.latency_ms) + L" мс)";
-    } else {
-        res.status = AiAccessStatus::Unreachable;
-        res.detail = (probe.http_status > 0)
-            ? (L"Ошибка HTTP " + std::to_wstring(probe.http_status))
-            : L"Недоступен";
+        if (decision.script) {
+            const auto& script = *decision.script;
+            // Keep the page IP for relative paths. Resolve a CDN through this same profile.
+            auto addresses = script.host == domain ? std::vector<std::string>{res.resolved_ip}
+                                                   : resolve(script.host);
+            if (is_cancelled(cancel_flag)) return res;
+            if (addresses.empty()) {
+                decision = {AiAccessStatus::Unstable, L"DNS скрипта"};
+            } else {
+                const auto asset = https_probe_ip(addresses.front(), script.host, script.path,
+                                                  safe_timeout, cancel_flag, true);
+                if (is_cancelled(cancel_flag)) return res;
+                decision = ai_http::evaluate_script(asset.raw, res.retried_https);
+            }
+        }
+        res.status = decision.status;
+        res.detail = decision.detail;
+        res.latency_ms = probe.latency_ms;
+        break;
     }
     return res;
 }
@@ -3119,7 +3129,7 @@ AiDnsProfileResult AiChecker::check_profile(
 
     auto safe_check = [&](const std::string& dns_ip, AiService svc) -> AiServiceCheckResult {
         try {
-            return check_single_service(dns_ip, svc, client_loc, timeout_ms, cancel_flag, profile.doh_template);
+            return check_single_service(dns_ip, svc, client_loc, timeout_ms, cancel_flag, profile.doh_template, profile.secondary_ipv4);
         } catch (...) {
             AiServiceCheckResult fallback;
             fallback.service = svc;
@@ -3159,16 +3169,9 @@ AiDnsProfileResult AiChecker::check_profile(
 
     run_four(primary_udp_ip);
 
-    // If primary DNS IP (+ DoH if configured) failed to resolve all 4 services and secondary IP is available, try secondary IP
-    if (!is_cancelled(cancel_flag) &&
-        res.chatgpt.status == AiAccessStatus::DnsFailed &&
-        res.claude.status == AiAccessStatus::DnsFailed &&
-        res.gemini.status == AiAccessStatus::DnsFailed &&
-        res.copilot.status == AiAccessStatus::DnsFailed &&
-        !profile.secondary_ipv4.empty() &&
-        profile.secondary_ipv4 != primary_udp_ip) {
+    if (res.chatgpt.used_secondary && res.claude.used_secondary &&
+        res.gemini.used_secondary && res.copilot.used_secondary) {
         res.dns_ip_used = profile.secondary_ipv4;
-        run_four(profile.secondary_ipv4);
     }
 
     aggregate_profile_result(res);
@@ -3192,28 +3195,9 @@ std::vector<ProfileAiCheckResult> AiChecker::check_profiles(
         return results;
     }
 
-    std::string effective_cc = client_country_code;
-    if (effective_cc.empty() && !is_cancelled(cancel_flag)) {
-        try {
-            auto ip_info = get_client_ip_info(2000, cancel_flag);
-            if (ip_info.valid) {
-                effective_cc = ip_info.country_code;
-            }
-        } catch (...) {
-        }
-    }
-
-    if (is_cancelled(cancel_flag)) {
-        return results;
-    }
-
     std::atomic<size_t> next_index{0};
     std::mutex cb_mutex;
     const size_t worker_count = std::min<size_t>(4, profiles.size());
-
-    std::vector<std::thread> workers;
-    workers.reserve(worker_count);
-    ThreadPoolGuard join_guard(workers);
 
     auto worker_fn = [&]() {
         while (!is_cancelled(cancel_flag)) {
@@ -3221,27 +3205,36 @@ std::vector<ProfileAiCheckResult> AiChecker::check_profiles(
             if (idx >= profiles.size()) {
                 break;
             }
+            auto& result = results[idx];
             try {
-                ProfileAiCheckResult r = check_profile(profiles[idx], effective_cc, timeout_ms, cancel_flag);
-                results[idx] = std::move(r);
-                if (on_profile_done && !is_cancelled(cancel_flag)) {
-                    std::lock_guard<std::mutex> lock(cb_mutex);
-                    if (!is_cancelled(cancel_flag)) {
-                        on_profile_done(idx, results[idx]);
+                result = check_profile(profiles[idx], client_country_code, timeout_ms, cancel_flag);
+            } catch (...) {
+                for (auto* cell : {&result.chatgpt, &result.claude, &result.gemini, &result.copilot}) {
+                    cell->status = AiAccessStatus::Inconclusive;
+                    cell->detail = L"Ошибка";
+                }
+            }
+            if (on_profile_done && !is_cancelled(cancel_flag)) {
+                std::lock_guard<std::mutex> lock(cb_mutex);
+                if (!is_cancelled(cancel_flag)) {
+                    try {
+                        on_profile_done(idx, result);
+                    } catch (...) {
+                        // A failed consumer must not terminate the other workers.
                     }
                 }
-            } catch (...) {
             }
         }
     };
 
-    try {
-        for (size_t w = 0; w < worker_count; ++w) {
-            workers.emplace_back(worker_fn);
-        }
-    } catch (...) {
-        if (workers.empty()) {
-            worker_fn();
+    // Join before returning, even when named return value optimization is disabled.
+    {
+        std::vector<std::jthread> workers;
+        workers.reserve(worker_count);
+        try {
+            for (size_t w = 0; w < worker_count; ++w) workers.emplace_back(worker_fn);
+        } catch (...) {
+            if (workers.empty()) worker_fn();
         }
     }
 

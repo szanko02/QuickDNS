@@ -23,14 +23,15 @@ public:
     };
 
     static std::optional<DnsProfile> show(HWND hParent, HINSTANCE hInstance, bool isDarkMode = true,
+                                          quickdns::UiStyle uiStyle = quickdns::UiStyle::Graphite,
                                           const std::wstring& defaultPriIp = L"",
                                           const std::wstring& defaultSecIp = L"");
 
     HFONT get_font_regular() const { return m_hFontRegular; }
-    HFONT get_font_bold() const { return m_hFontBold; }
-    HFONT get_font_small() const { return m_hFontSmall; }
-    HFONT get_font_small_bold() const { return m_hFontSmallBold; }
+    HFONT get_font_semibold() const { return m_hFontSemibold; }
+    HFONT get_font_mono() const { return m_hFontMono; }
     bool is_dark_mode() const { return m_isDarkMode; }
+    quickdns::UiStyle ui_style() const { return m_uiStyle; }
     bool is_smart_dns() const { return m_isSmartDns; }
     void set_smart_dns(bool enabled);
     void toggle_smart_dns();
@@ -44,46 +45,49 @@ public:
 private:
     struct LayoutMetrics {
         float scale = 1.0f;
-        int marginX = 20;
-        int contentW = 560;
+        int marginX = quickdns::UiMetrics::MARGIN_DIALOG; // 24
+        int contentW = 552;
 
-        int headerTitleY = 14;
-        int headerSubY = 39;
+        int headerTitleY = 16;
+        int headerSubY = 40;
         int headerSubH = 20;
-        int headerSepY = 66;
+        int headerSepY = 72;
 
-        int cardTop = 80;
-        int cardPadX = 16;
-        int innerX = 36;
-        int innerW = 528;
-        int colGap = 14;
-        int colW = 257;
+        int cardTop = 88;
+        int cardPad = quickdns::UiMetrics::CARD_PAD;      // 16
+        int innerX = 40;
+        int innerW = 520;
+        int colGap = quickdns::UiMetrics::GROUP_GAP;      // 16
+        int colW = 252;
 
-        int fieldH = 36;
+        int fieldH = quickdns::UiMetrics::ROW_DEFAULT;    // 36
         int innerEditH = 20;
         int innerEditOffsetY = 8;
+        int innerMonoH = 20;
+        int innerMonoOffsetY = 8;
         int innerEditPadX = 12;
         int labelOffsetY = 20;
 
-        int yName = 114;
-        int yIpRow = 184;
-        int cardInnerSepY = 236;
-        int yDoh = 270;
-        int yDesc = 340;
-        int cardH = 312;
+        int yName = 124;
+        int yIpRow = 196;
+        int cardInnerSepY = 248;
+        int yDoh = 284;
+        int yDesc = 356;
+        int cardH = 320;
 
-        int ySmart = 406;
-        int smartH = 78;
+        int ySmart = 420;
+        int smartH = 72;
 
-        int footerSepY = 500;
-        int yButtons = 514;
-        int btnH = 38;
-        int btnCancelW = 118;
-        int btnSaveW = 196;
-        int btnGap = 10;
+        int footerSepY = 508;
+        int yButtons = 524;
+        int btnH = quickdns::UiMetrics::ROW_DEFAULT;      // 36
+        int btnCancelW = 104;
+        int btnSaveW = 168;
+        int btnGap = quickdns::UiMetrics::ITEM_GAP;       // 8
     };
 
     AddProfileDialog(HWND hParent, HINSTANCE hInstance, bool isDarkMode,
+                     quickdns::UiStyle uiStyle = quickdns::UiStyle::Graphite,
                      const std::wstring& defaultPriIp = L"",
                      const std::wstring& defaultSecIp = L"");
     ~AddProfileDialog();
@@ -110,6 +114,7 @@ private:
     UINT m_dpi = 96;
     float m_activeFontScale = 0.0f;
     bool m_isDarkMode = true;
+    quickdns::UiStyle m_uiStyle = quickdns::UiStyle::Graphite;
     bool m_isSmartDns = false;
     bool m_trackingMouseLeave = false;
     int m_hoveredContainerField = -1;
@@ -125,10 +130,8 @@ private:
     HBRUSH m_hbrInput = nullptr;
 
     HFONT m_hFontRegular = nullptr;
-    HFONT m_hFontBold = nullptr;
-    HFONT m_hFontHeader = nullptr;
-    HFONT m_hFontSmall = nullptr;
-    HFONT m_hFontSmallBold = nullptr;
+    HFONT m_hFontSemibold = nullptr;
+    HFONT m_hFontMono = nullptr;
 
     HWND m_hEditName = nullptr;
     HWND m_hEditPri = nullptr;

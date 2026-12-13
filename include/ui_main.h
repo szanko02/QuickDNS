@@ -22,6 +22,11 @@
 #include "app_updater.h"
 #include "background_tasks.h"
 #include "resource.h"
+#include "ui_palette.h"
+
+#ifndef IDC_BTN_STYLE_TOGGLE
+#define IDC_BTN_STYLE_TOGGLE 1030
+#endif
 
 // Custom window messages
 #define WM_APP_TRAYMSG          (WM_APP + 1)
@@ -35,6 +40,8 @@
 #define WM_APP_EXIT_FOR_UPDATE  (WM_APP + 9)
 
 namespace quickdns {
+
+struct ColorPalette;
 
 struct DnsApplyResult {
     bool success = false;
@@ -74,8 +81,11 @@ public:
     void restore_from_tray();
 
     bool is_dark_mode() const { return m_isDarkMode; }
+    quickdns::UiStyle get_ui_style() const { return m_uiStyle; }
     HFONT get_font_regular() const { return m_hFontRegular; }
     UINT get_dpi() const { return m_dpi; }
+    COLORREF sample_canvas_color_for_child(HWND hChild, const quickdns::ColorPalette& pal) const;
+    void paint_child_canvas_backdrop(Gdiplus::Graphics& g, HWND hChild, const quickdns::ColorPalette& pal) const;
 
 private:
     struct ModalDepthGuard;
@@ -93,6 +103,8 @@ private:
     void setup_fonts();
     void setup_tray_icon();
     void remove_tray_icon();
+    void toggle_notifications();
+    void update_notification_button(bool initial);
     void show_tray_notification(const std::wstring& title, const std::wstring& message);
     HWND get_modal_parent() const;
     void drain_pending_app_messages(HWND hWnd);
@@ -120,15 +132,22 @@ private:
 
     // Custom Graphical Rendering
     void draw_custom_button(DRAWITEMSTRUCT* pDis);
-    void draw_theme_toggle_button(DRAWITEMSTRUCT* pDis);
+    void draw_header_icon_button(DRAWITEMSTRUCT* pDis);
+    void draw_style_toggle_button(DRAWITEMSTRUCT* pDis);
     void draw_sparkline(HWND hWnd, HDC hdc);
     void draw_combobox_item(DRAWITEMSTRUCT* pDis);
     void attach_button_effects(HWND hBtn, UINT_PTR subclassId);
     void attach_combobox_effects(HWND hCombo, UINT_PTR subclassId);
+    void set_static_text(HWND hCtrl, const wchar_t* text);
+    COLORREF get_status_node_color(const quickdns::ColorPalette& pal) const;
+    void invalidate_status_node();
 
-    // Theme Management
+    // Theme & Visual Style Management
+    void refresh_appearance();
     void apply_theme(bool isDark);
     void toggle_theme();
+    void apply_ui_style(quickdns::UiStyle style);
+    void toggle_ui_style();
 
     // DNS Actions
     void apply_selected_dns();
@@ -151,25 +170,37 @@ private:
     HWND m_hWnd = nullptr;
     UINT m_dpi = 96;
     HFONT m_hFontRegular = nullptr;
-    HFONT m_hFontBold = nullptr;
+    HFONT m_hFontMedium = nullptr;
     HFONT m_hFontHeader = nullptr;
     HFONT m_hFontMonospace = nullptr;
+    HFONT m_hFontMonoSmall = nullptr;
     HFONT m_hFontSmall = nullptr;
-    HFONT m_hFontGraphVal = nullptr;
 
     // Custom Theme Brushes
     HBRUSH m_hbrBg = nullptr;
     HBRUSH m_hbrCard = nullptr;
     bool m_isDarkMode = true;
+    quickdns::UiStyle m_uiStyle = quickdns::UiStyle::Graphite;
+
+    // Shared Layout Geometry (single source of truth for WM_PAINT & controls)
+    RECT m_rcStatusCard = {};
+    RECT m_rcStatusDot = {};
+    RECT m_rcIpField = {};
+    RECT m_rcDohField = {};
+    int m_sepY = 0;
+    int m_scrollY = 0;
+    int m_scrollMax = 0;
+    void scroll_to(int y);
 
     // Controls
     HWND m_hTitleLabel = nullptr;
     HWND m_hComboAdapter = nullptr;
     HWND m_hComboProfile = nullptr;
     HWND m_hBtnThemeToggle = nullptr;
+    HWND m_hBtnNotifications = nullptr;
+    HWND m_hBtnStyleToggle = nullptr;
     HWND m_hToolTip = nullptr;
 
-    HWND m_hSepLine = nullptr;
     HWND m_hLblAdapter = nullptr;
     HWND m_hLblProfile = nullptr;
     HWND m_hLblIp = nullptr;
@@ -194,7 +225,7 @@ private:
     HWND m_hStatusAdapterName = nullptr;
     HWND m_hStatusDnsList = nullptr;
     HWND m_hStatusBadge = nullptr;
-    HWND m_hStatusPing = nullptr;
+    HWND m_hStatusMatch = nullptr;
     HWND m_hGraphWnd = nullptr;
     HWND m_hProfileDetails = nullptr;
     HWND m_hFooterVersion = nullptr;

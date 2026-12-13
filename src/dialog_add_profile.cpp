@@ -37,14 +37,15 @@ using QuickDns::Encoding::wide_to_utf8;
 namespace {
     constexpr const wchar_t* DIALOG_CLASS_NAME = L"QuickDNS_AddProfileDialogClass";
     constexpr int DIALOG_CLIENT_WIDTH  = 600;
-    constexpr int DIALOG_CLIENT_HEIGHT = 572;
+    constexpr int DIALOG_CLIENT_HEIGHT = 576;
+    constexpr int DIALOG_MIN_CLIENT_W  = 480;
+    constexpr int DIALOG_MIN_CLIENT_H  = 528;
 
-    constexpr const wchar_t* HEADER_TITLE_TEXT = L"Добавить свой DNS сервер";
-    constexpr const wchar_t* HEADER_SUB_TEXT   = L"Настройте пользовательский профиль с поддержкой IPv4, шифрованного DoH и режима SmartDNS.";
+    constexpr const wchar_t* HEADER_TITLE_TEXT = L"Добавить профиль DNS";
+    constexpr const wchar_t* HEADER_SUB_TEXT   = L"Укажите адреса DNS и при необходимости добавьте шаблон DoH";
 
     constexpr const wchar_t* SMARTDNS_CARD_TITLE = L"Профиль SmartDNS";
-    constexpr const wchar_t* SMARTDNS_BADGE_TEXT = L"SmartDNS";
-    constexpr const wchar_t* SMARTDNS_SUB_TEXT   = L"Включает сервер в каталог SmartDNS и фильтр опроса для обхода гео-блокировок и ИИ";
+    constexpr const wchar_t* SMARTDNS_SUB_TEXT   = L"Показывать профиль в каталоге и в тесте «Только SmartDNS»";
 
     UINT query_window_dpi(HWND hWnd) {
         using GetDpiForWindowFn = UINT(WINAPI*)(HWND);
@@ -162,14 +163,14 @@ namespace {
                 tme.dwFlags = TME_LEAVE;
                 tme.hwndTrack = hWnd;
                 TrackMouseEvent(&tme);
-                SetTimer(hWnd, 4001, 16, nullptr);
+                SetTimer(hWnd, 4001, quickdns::UiMetrics::ANIM_TICK_MS, nullptr);
             }
             break;
         }
         case WM_MOUSELEAVE: {
             anim->isTracking = false;
             anim->targetHover = 0.0f;
-            SetTimer(hWnd, 4001, 16, nullptr);
+            SetTimer(hWnd, 4001, quickdns::UiMetrics::ANIM_TICK_MS, nullptr);
             break;
         }
         case WM_LBUTTONDOWN: {
@@ -188,12 +189,9 @@ namespace {
         }
         case WM_TIMER: {
             if (wParam == 4001) {
-                float diff = anim->targetHover - anim->hover;
-                if (std::abs(diff) < 0.02f) {
-                    anim->hover = anim->targetHover;
+                anim->hover = quickdns::EaseOutStep(anim->hover, anim->targetHover);
+                if (anim->hover == anim->targetHover) {
                     KillTimer(hWnd, 4001);
-                } else {
-                    anim->hover += diff * 0.28f;
                 }
                 InvalidateRect(hWnd, nullptr, FALSE);
                 return 0;
@@ -286,10 +284,46 @@ namespace {
         return DefSubclassProc(hWnd, uMsg, wParam, lParam);
     }
 
+    void paint_child_canvas_bg(Gdiplus::Graphics& g, HWND hChild, int w, int h,
+                               const quickdns::ColorPalette& pal, bool isDark, quickdns::UiStyle style) {
+        const Gdiplus::RectF rc(0.0f, 0.0f, static_cast<float>(w), static_cast<float>(h));
+        if (style != quickdns::UiStyle::LiquidGlass) {
+            Gdiplus::SolidBrush br(quickdns::ToGdip(pal.bg));
+            g.FillRectangle(&br, rc);
+            return;
+        }
+        float topNorm = 0.5f;
+        float botNorm = 0.5f;
+        HWND hParent = GetParent(hChild);
+        if (hParent && IsWindow(hParent)) {
+            RECT rcParent{};
+            RECT rcChild{};
+            GetClientRect(hParent, &rcParent);
+            GetWindowRect(hChild, &rcChild);
+            MapWindowPoints(HWND_DESKTOP, hParent, reinterpret_cast<LPPOINT>(&rcChild), 2);
+            int parentH = rcParent.bottom - rcParent.top;
+            if (parentH > 0) {
+                topNorm = static_cast<float>(rcChild.top) / static_cast<float>(parentH);
+                botNorm = static_cast<float>(rcChild.bottom) / static_cast<float>(parentH);
+            }
+        }
+        COLORREF topCol = quickdns::SampleCanvasColor(topNorm, pal, isDark, style);
+        COLORREF botCol = quickdns::SampleCanvasColor(botNorm, pal, isDark, style);
+        Gdiplus::LinearGradientBrush grad(
+            Gdiplus::PointF(0.0f, 0.0f),
+            Gdiplus::PointF(0.0f, static_cast<float>(h)),
+            quickdns::ToGdip(topCol),
+            quickdns::ToGdip(botCol));
+        grad.SetWrapMode(Gdiplus::WrapModeTileFlipXY);
+        g.FillRectangle(&grad, rc);
+    }
+
     struct SmartDnsCardState {
         AddProfileDialog* pDlg = nullptr;
         float hover = 0.0f;
         float targetHover = 0.0f;
+        float checkAnim = 0.0f;
+        float targetCheck = 0.0f;
         bool isTracking = false;
         bool isPressed = false;
     };
@@ -344,24 +378,23 @@ namespace {
                 tme.dwFlags = TME_LEAVE;
                 tme.hwndTrack = hWnd;
                 TrackMouseEvent(&tme);
-                SetTimer(hWnd, 4002, 16, nullptr);
+                SetTimer(hWnd, 4002, quickdns::UiMetrics::ANIM_TICK_MS, nullptr);
             }
             break;
         }
         case WM_MOUSELEAVE: {
             state->isTracking = false;
             state->targetHover = 0.0f;
-            SetTimer(hWnd, 4002, 16, nullptr);
+            SetTimer(hWnd, 4002, quickdns::UiMetrics::ANIM_TICK_MS, nullptr);
             break;
         }
         case WM_TIMER: {
             if (wParam == 4002) {
-                float diff = state->targetHover - state->hover;
-                if (std::abs(diff) < 0.02f) {
-                    state->hover = state->targetHover;
+                state->targetCheck = state->pDlg->is_smart_dns() ? 1.0f : 0.0f;
+                state->hover = quickdns::EaseOutStep(state->hover, state->targetHover);
+                state->checkAnim = quickdns::EaseOutStep(state->checkAnim, state->targetCheck);
+                if (state->hover == state->targetHover && state->checkAnim == state->targetCheck) {
                     KillTimer(hWnd, 4002);
-                } else {
-                    state->hover += diff * 0.28f;
                 }
                 InvalidateRect(hWnd, nullptr, FALSE);
                 return 0;
@@ -458,15 +491,12 @@ namespace {
             HGDIOBJ oldBmp = SelectObject(hdcMem, hbmMem);
 
             const bool isDark = state->pDlg->is_dark_mode();
-            const auto pal = quickdns::GetPalette(isDark);
+            const auto uiStyle = state->pDlg->ui_style();
+            const auto pal = quickdns::GetPalette(isDark, uiStyle);
             const bool isChecked = state->pDlg->is_smart_dns();
             const bool hasFocus = (GetFocus() == hWnd);
             const float hoverVal = state->hover;
-
-            // Clear with parent dialog bg so rounded corners blend cleanly
-            HBRUSH hbrBg = CreateSolidBrush(pal.bg);
-            FillRect(hdcMem, &rc, hbrBg);
-            DeleteObject(hbrBg);
+            const float checkVal = state->checkAnim;
 
             {
                 Gdiplus::Graphics g(hdcMem);
@@ -474,171 +504,116 @@ namespace {
                 g.SetPixelOffsetMode(Gdiplus::PixelOffsetModeHalf);
                 g.SetTextRenderingHint(Gdiplus::TextRenderingHintClearTypeGridFit);
 
+                // Match parent dialog canvas gradient so rounded corners blend seamlessly
+                paint_child_canvas_bg(g, hWnd, w, h, pal, isDark, uiStyle);
+
                 const float s = state->pDlg->dpf(1.0f);
-                const float cardRadius = 9.0f * s;
-                Gdiplus::RectF cardRc(0.5f, 0.5f, static_cast<float>(w) - 1.0f, static_cast<float>(h) - 1.0f);
+                const float cardRadius = quickdns::CardRadius(uiStyle) * s;
+                const float shadowReserve = (!isDark && uiStyle == quickdns::UiStyle::LiquidGlass) ? (2.0f * s) : 0.0f;
+                const float cardH = static_cast<float>(h) - shadowReserve;
+                Gdiplus::RectF cardRc(0.5f, 0.5f, static_cast<float>(w) - 1.0f, cardH - 1.0f);
                 Gdiplus::GraphicsPath cardPath;
                 quickdns::AddRoundedRect(cardPath, cardRc, cardRadius);
 
-                COLORREF baseFill = isChecked
-                    ? (isDark ? RGB(24, 42, 37) : RGB(236, 250, 242))
-                    : pal.cardBg;
-                COLORREF hoverFill = isChecked
-                    ? (isDark ? RGB(29, 50, 44) : RGB(226, 246, 235))
-                    : (isDark ? RGB(35, 41, 53) : RGB(250, 252, 255));
-                COLORREF pressFill = isChecked
-                    ? (isDark ? RGB(20, 36, 32) : RGB(218, 242, 228))
-                    : (isDark ? RGB(26, 30, 39) : RGB(241, 245, 251));
+                const bool elevated = isChecked || (checkVal >= 0.5f);
+                quickdns::DrawSurfaceCard(g, cardRc, cardRadius, pal, isDark, uiStyle, elevated, s);
 
-                COLORREF curFill = state->isPressed ? pressFill : quickdns::LerpColor(baseFill, hoverFill, hoverVal);
-                Gdiplus::SolidBrush cardFillBr(Gdiplus::Color(255, GetRValue(curFill), GetGValue(curFill), GetBValue(curFill)));
-                g.FillPath(&cardFillBr, &cardPath);
+                if (uiStyle != quickdns::UiStyle::LiquidGlass) {
+                    if (state->isPressed || hoverVal > 0.005f || checkVal > 0.005f) {
+                        // Quiet neutral surface step when checked or hovered (no colored card wash)
+                        COLORREF baseFill  = quickdns::LerpColor(pal.cardBg, pal.surfaceRaised, checkVal);
+                        COLORREF hoverFill = quickdns::LerpColor(pal.surfaceRaised, pal.surfaceHover, checkVal);
+                        COLORREF curFill   = state->isPressed
+                            ? pal.surfacePress
+                            : quickdns::LerpColor(baseFill, hoverFill, hoverVal);
 
-                COLORREF baseBorder = isChecked ? pal.accentGreen : (hasFocus ? pal.accentBlue : pal.cardBorder);
-                COLORREF hoverBorder = isChecked
-                    ? (isDark ? RGB(74, 222, 128) : RGB(34, 150, 88))
-                    : (hasFocus ? pal.accentBlue : (isDark ? RGB(78, 94, 122) : RGB(168, 186, 214)));
-                COLORREF curBorder = quickdns::LerpColor(baseBorder, hoverBorder, hoverVal);
-                float borderW = (isChecked || hasFocus) ? (1.5f * s) : ((1.0f + 0.35f * hoverVal) * s);
+                        Gdiplus::SolidBrush cardFillBr(quickdns::ToGdip(curFill));
+                        g.FillPath(&cardFillBr, &cardPath);
 
-                Gdiplus::Pen cardBorderPen(Gdiplus::Color(255, GetRValue(curBorder), GetGValue(curBorder), GetBValue(curBorder)), borderW);
-                g.DrawPath(&cardBorderPen, &cardPath);
-
-                // Left accent indicator bar when checked (matches SmartDnsDialog / AiCheckDialog cards)
-                if (isChecked) {
-                    Gdiplus::GraphicsPath barPath;
-                    quickdns::AddRoundedRect(barPath,
-                        Gdiplus::RectF(2.5f * s, 9.0f * s, 3.5f * s, std::max(12.0f * s, static_cast<float>(h) - 18.0f * s)),
-                        2.0f * s);
-                    Gdiplus::SolidBrush barBr(Gdiplus::Color(255, GetRValue(pal.accentGreen), GetGValue(pal.accentGreen), GetBValue(pal.accentGreen)));
-                    g.FillPath(&barBr, &barPath);
+                        BYTE borderAlpha = static_cast<BYTE>(
+                            quickdns::HAIRLINE_ALPHA + static_cast<int>(12.0f * checkVal + 14.0f * hoverVal));
+                        Gdiplus::Pen cardBorderPen(quickdns::HairlineGdipColor(pal, borderAlpha),
+                                                   quickdns::UiMetrics::HAIRLINE_PX * s);
+                        g.DrawPath(&cardBorderPen, &cardPath);
+                    }
+                } else if (state->isPressed || hoverVal > 0.01f) {
+                    Gdiplus::GraphicsState st = g.Save();
+                    g.SetClip(&cardPath, Gdiplus::CombineModeIntersect);
+                    if (state->isPressed) {
+                        Gdiplus::SolidBrush pressBr(Gdiplus::Color(isDark ? 16 : 12, 0, 0, 0));
+                        g.FillPath(&pressBr, &cardPath);
+                    } else {
+                        BYTE liftAlpha = static_cast<BYTE>((isDark ? 10.0f : 18.0f) * hoverVal);
+                        Gdiplus::SolidBrush liftBr(Gdiplus::Color(liftAlpha, 255, 255, 255));
+                        g.FillPath(&liftBr, &cardPath);
+                    }
+                    g.Restore(st);
                 }
 
-                // Subtle inner keyboard focus ring
                 if (hasFocus) {
-                    Gdiplus::RectF focusRc(2.5f * s, 2.5f * s, static_cast<float>(w) - 5.0f * s, static_cast<float>(h) - 5.0f * s);
-                    Gdiplus::GraphicsPath focusPath;
-                    quickdns::AddRoundedRect(focusPath, focusRc, std::max(2.0f, cardRadius - 2.0f * s));
-                    Gdiplus::Pen focusPen(Gdiplus::Color(isDark ? 120 : 100, GetRValue(pal.accentBlue), GetGValue(pal.accentBlue), GetBValue(pal.accentBlue)), 1.0f);
-                    focusPen.SetDashStyle(Gdiplus::DashStyleDot);
-                    g.DrawPath(&focusPen, &focusPath);
+                    quickdns::DrawFocusRing(g, pal, cardRc, cardRadius, s);
                 }
 
-                // Left rounded checkbox
-                const float boxSize = 20.0f * s;
-                const float boxX = 16.0f * s;
-                const float boxY = 14.0f * s;
-                Gdiplus::RectF boxRc(boxX + 0.5f, boxY + 0.5f, boxSize - 1.0f, boxSize - 1.0f);
-                Gdiplus::GraphicsPath boxPath;
-                quickdns::AddRoundedRect(boxPath, boxRc, 5.0f * s);
-
-                if (isChecked) {
-                    Gdiplus::SolidBrush chkBg(Gdiplus::Color(255, GetRValue(pal.accentGreen), GetGValue(pal.accentGreen), GetBValue(pal.accentGreen)));
-                    g.FillPath(&chkBg, &boxPath);
-
-                    Gdiplus::Pen chkPen(Gdiplus::Color(255, 255, 255, 255), std::max(1.8f, 2.1f * s));
-                    chkPen.SetStartCap(Gdiplus::LineCapRound);
-                    chkPen.SetEndCap(Gdiplus::LineCapRound);
-                    chkPen.SetLineJoin(Gdiplus::LineJoinRound);
-                    Gdiplus::PointF pts[3] = {
-                        Gdiplus::PointF(boxX + 5.0f * s, boxY + 10.4f * s),
-                        Gdiplus::PointF(boxX + 8.6f * s, boxY + 14.0f * s),
-                        Gdiplus::PointF(boxX + 15.2f * s, boxY + 6.4f * s)
-                    };
-                    g.DrawLines(&chkPen, pts, 3);
-                } else {
-                    Gdiplus::SolidBrush unchkBg(Gdiplus::Color(255, GetRValue(pal.bg), GetGValue(pal.bg), GetBValue(pal.bg)));
-                    g.FillPath(&unchkBg, &boxPath);
-                    COLORREF chkBorder = (hoverVal > 0.25f || hasFocus) ? pal.accentBlue : pal.cardBorder;
-                    Gdiplus::Pen unchkPen(Gdiplus::Color(255, GetRValue(chkBorder), GetGValue(chkBorder), GetBValue(chkBorder)), 1.4f * s);
-                    g.DrawPath(&unchkPen, &boxPath);
-                }
-
-                // Right-aligned modern toggle switch pill
-                const float swW = 36.0f * s;
-                const float swH = 20.0f * s;
-                const float swX = static_cast<float>(w) - swW - 16.0f * s;
-                const float swY = 14.0f * s;
+                // Single boolean indicator: right-aligned 36x20 toggle switch pill
+                const float padX = static_cast<float>(quickdns::UiMetrics::CARD_PAD) * s;
+                const float swW  = static_cast<float>(quickdns::UiMetrics::ROW_DEFAULT) * s; // 36
+                const float swH  = static_cast<float>(quickdns::UiMetrics::SPACE_20) * s;    // 20
+                const float swX  = static_cast<float>(w) - padX - swW;
+                const float swY  = (cardH - swH) * 0.5f;
                 Gdiplus::RectF swRc(swX, swY, swW, swH);
                 Gdiplus::GraphicsPath swPath;
                 quickdns::AddRoundedRect(swPath, swRc, swH * 0.5f);
 
-                if (isChecked) {
-                    Gdiplus::SolidBrush swBr(Gdiplus::Color(255, GetRValue(pal.accentGreen), GetGValue(pal.accentGreen), GetBValue(pal.accentGreen)));
-                    g.FillPath(&swBr, &swPath);
-                } else {
-                    COLORREF offTrack = isDark ? RGB(50, 58, 74) : RGB(203, 213, 225);
-                    COLORREF offHover = isDark ? RGB(64, 75, 96) : RGB(184, 197, 214);
-                    COLORREF trackCol = quickdns::LerpColor(offTrack, offHover, hoverVal);
-                    Gdiplus::SolidBrush swBr(Gdiplus::Color(255, GetRValue(trackCol), GetGValue(trackCol), GetBValue(trackCol)));
-                    g.FillPath(&swBr, &swPath);
+                COLORREF offTrack = quickdns::LerpColor(pal.surfaceHover, pal.textMuted, 0.25f);
+                COLORREF offHover = quickdns::LerpColor(pal.surfaceHover, pal.textMuted, 0.40f);
+                COLORREF neutralTrack = quickdns::LerpColor(offTrack, offHover, hoverVal);
+                COLORREF activeTrack  = quickdns::LerpColor(pal.btnPrimaryBg, pal.btnPrimaryHover, hoverVal);
+                COLORREF trackCol     = quickdns::LerpColor(neutralTrack, activeTrack, checkVal);
+
+                Gdiplus::SolidBrush swBr(quickdns::ToGdip(trackCol));
+                g.FillPath(&swBr, &swPath);
+
+                if (!isChecked && checkVal < 0.95f) {
+                    BYTE swBorderAlpha = static_cast<BYTE>((1.0f - checkVal) * 28.0f);
+                    Gdiplus::Pen swBorderPen(quickdns::HairlineGdipColor(pal, swBorderAlpha),
+                                             quickdns::UiMetrics::HAIRLINE_PX * s);
+                    g.DrawPath(&swBorderPen, &swPath);
+                } else if (uiStyle == quickdns::UiStyle::LiquidGlass && checkVal >= 0.95f) {
+                    Gdiplus::Pen swActivePen(quickdns::ToGdip(pal.btnPrimaryBorder, 140),
+                                             quickdns::UiMetrics::HAIRLINE_PX * s);
+                    g.DrawPath(&swActivePen, &swPath);
                 }
 
-                const float thumbD = 14.0f * s;
+                const float thumbD   = 14.0f * s;
                 const float thumbPad = (swH - thumbD) * 0.5f;
-                const float thumbX = isChecked ? (swX + swW - thumbD - thumbPad) : (swX + thumbPad);
-                const float thumbY = swY + thumbPad;
-                Gdiplus::SolidBrush thumbBr(Gdiplus::Color(255, 255, 255, 255));
+                const float thumbOff = swX + thumbPad;
+                const float thumbOn  = swX + swW - thumbD - thumbPad;
+                const float thumbX   = thumbOff + (thumbOn - thumbOff) * checkVal;
+                const float thumbY   = swY + thumbPad;
+
+                COLORREF neutralThumb = isDark ? pal.textPrimary : pal.cardBg;
+                COLORREF thumbCol     = quickdns::LerpColor(neutralThumb, pal.btnPrimaryText, checkVal);
+                Gdiplus::SolidBrush thumbBr(quickdns::ToGdip(thumbCol));
                 g.FillEllipse(&thumbBr, thumbX, thumbY, thumbD, thumbD);
 
-                // Title + [SmartDNS] pill badge (matches SmartDnsDialog card header)
-                Gdiplus::FontFamily ffRegular(L"Segoe UI");
-                Gdiplus::Font fontTitle(&ffRegular, 13.3f * s, Gdiplus::FontStyleBold, Gdiplus::UnitPixel);
-                Gdiplus::Font fontBadge(&ffRegular, 10.7f * s, Gdiplus::FontStyleBold, Gdiplus::UnitPixel);
-                Gdiplus::Font fontSub(&ffRegular, 11.8f * s, Gdiplus::FontStyleRegular, Gdiplus::UnitPixel);
+                // Title + description aligned to innerX column (padX = 16)
+                auto fontTitle = quickdns::create_ui_semibold_font(static_cast<float>(quickdns::UiMetrics::FONT_BODY) * s);
+                auto fontSub   = quickdns::create_ui_font(static_cast<float>(quickdns::UiMetrics::FONT_SMALL) * s);
 
-                Gdiplus::SolidBrush priBr(Gdiplus::Color(255, GetRValue(pal.textPrimary), GetGValue(pal.textPrimary), GetBValue(pal.textPrimary)));
-                Gdiplus::SolidBrush secBr(Gdiplus::Color(255, GetRValue(pal.textSecondary), GetGValue(pal.textSecondary), GetBValue(pal.textSecondary)));
+                Gdiplus::SolidBrush priBr(quickdns::ToGdip(pal.textPrimary));
+                Gdiplus::SolidBrush secBr(quickdns::ToGdip(pal.textSecondary));
 
-                const float textLeft = 46.0f * s;
-                const float titleY = 14.0f * s;
-                g.DrawString(SMARTDNS_CARD_TITLE, -1, &fontTitle, Gdiplus::PointF(textLeft, titleY), &priBr);
+                const float textLeft = padX;
+                const float titleY   = static_cast<float>(quickdns::UiMetrics::SPACE_16) * s;
+                g.DrawString(SMARTDNS_CARD_TITLE, -1, fontTitle.get(), Gdiplus::PointF(textLeft, titleY), &priBr);
 
-                Gdiplus::RectF titleBounds;
-                g.MeasureString(SMARTDNS_CARD_TITLE, -1, &fontTitle, Gdiplus::PointF(0.0f, 0.0f), &titleBounds);
-
-                Gdiplus::StringFormat sfCenter(Gdiplus::StringFormat::GenericTypographic());
-                sfCenter.SetAlignment(Gdiplus::StringAlignmentCenter);
-                sfCenter.SetLineAlignment(Gdiplus::StringAlignmentCenter);
-
-                Gdiplus::RectF badgeBounds;
-                g.MeasureString(SMARTDNS_BADGE_TEXT, -1, &fontBadge, Gdiplus::PointF(0.0f, 0.0f), &sfCenter, &badgeBounds);
-                const float pillW = badgeBounds.Width + 18.0f * s;
-                const float pillH = 20.0f * s;
-                const float pillX = textLeft + titleBounds.Width + 8.0f * s;
-                const float pillY = 14.0f * s;
-
-                if (pillX + pillW < swX - 8.0f * s) {
-                    Gdiplus::RectF pillRc(pillX, pillY, pillW, pillH);
-                    Gdiplus::GraphicsPath pillPath;
-                    quickdns::AddRoundedRect(pillPath, pillRc, 4.5f * s);
-
-                    Gdiplus::Color pillBg = isChecked
-                        ? (isDark ? Gdiplus::Color(50, 34, 197, 94) : Gdiplus::Color(32, 22, 163, 74))
-                        : (isDark ? Gdiplus::Color(255, 38, 44, 56) : Gdiplus::Color(255, 236, 241, 248));
-                    Gdiplus::Color pillBorder = isChecked
-                        ? (isDark ? Gdiplus::Color(155, 34, 197, 94) : Gdiplus::Color(145, 22, 163, 74))
-                        : (isDark ? Gdiplus::Color(255, 58, 67, 84) : Gdiplus::Color(255, 208, 217, 230));
-                    Gdiplus::Color pillTxt = isChecked
-                        ? (isDark ? Gdiplus::Color(255, 74, 222, 128) : Gdiplus::Color(255, 21, 128, 61))
-                        : Gdiplus::Color(255, GetRValue(pal.textSecondary), GetGValue(pal.textSecondary), GetBValue(pal.textSecondary));
-
-                    Gdiplus::SolidBrush pBgBr(pillBg);
-                    Gdiplus::Pen pPen(pillBorder, 1.0f);
-                    Gdiplus::SolidBrush pTxtBr(pillTxt);
-                    g.FillPath(&pBgBr, &pillPath);
-                    g.DrawPath(&pPen, &pillPath);
-                    g.DrawString(SMARTDNS_BADGE_TEXT, -1, &fontBadge, pillRc, &sfCenter, &pTxtBr);
-                }
-
-                // Subtitle text below title row
                 Gdiplus::StringFormat sfSub;
                 sfSub.SetTrimming(Gdiplus::StringTrimmingWord);
                 sfSub.SetFormatFlags(Gdiplus::StringFormatFlagsNoClip);
-                const float subY = 39.0f * s;
-                const float subW = std::max(60.0f * s, static_cast<float>(w) - textLeft - 16.0f * s);
-                const float subH = std::max(18.0f * s, static_cast<float>(h) - subY - 8.0f * s);
-                g.DrawString(SMARTDNS_SUB_TEXT, -1, &fontSub, Gdiplus::RectF(textLeft, subY, subW, subH), &sfSub, &secBr);
+                const float subY = static_cast<float>(quickdns::UiMetrics::ROW_DEFAULT) * s; // 36
+                const float subW = std::max(64.0f * s, swX - textLeft - static_cast<float>(quickdns::UiMetrics::GROUP_GAP) * s);
+                const float subH = std::max(16.0f * s, cardH - subY - static_cast<float>(quickdns::UiMetrics::SPACE_12) * s);
+                g.DrawString(SMARTDNS_SUB_TEXT, -1, fontSub.get(), Gdiplus::RectF(textLeft, subY, subW, subH), &sfSub, &secBr);
             }
 
             BitBlt(hdc, 0, 0, w, h, hdcMem, 0, 0, SRCCOPY);
@@ -677,13 +652,12 @@ void AddProfileDialog::set_smart_dns(bool enabled) {
     if (m_isSmartDns != enabled) {
         m_isSmartDns = enabled;
         if (m_hCheckSmartDns && IsWindow(m_hCheckSmartDns)) {
+            auto* state = reinterpret_cast<SmartDnsCardState*>(GetPropW(m_hCheckSmartDns, L"QuickDnsSmartCard"));
+            if (state) {
+                state->targetCheck = enabled ? 1.0f : 0.0f;
+                SetTimer(m_hCheckSmartDns, 4002, quickdns::UiMetrics::ANIM_TICK_MS, nullptr);
+            }
             InvalidateRect(m_hCheckSmartDns, nullptr, FALSE);
-        }
-        if (m_hWnd && IsWindow(m_hWnd)) {
-            RECT rcClient{};
-            GetClientRect(m_hWnd, &rcClient);
-            RECT rcHeader = { 0, 0, rcClient.right, dp(72) };
-            InvalidateRect(m_hWnd, &rcHeader, FALSE);
         }
     }
 }
@@ -695,7 +669,7 @@ void AddProfileDialog::toggle_smart_dns() {
 void AddProfileDialog::invalidate_field_box(size_t index) {
     if (index >= m_fieldRects.size() || !m_hWnd || !IsWindow(m_hWnd)) return;
     RECT rcInv = m_fieldRects[index];
-    int pad = std::max(4, dp(5));
+    int pad = std::max(4, dp(quickdns::UiMetrics::SPACE_4));
     InflateRect(&rcInv, pad, pad);
     InvalidateRect(m_hWnd, &rcInv, FALSE);
 }
@@ -717,9 +691,10 @@ void AddProfileDialog::set_field_hovered(size_t index, bool hovered) {
 }
 
 std::optional<DnsProfile> AddProfileDialog::show(HWND hParent, HINSTANCE hInstance, bool isDarkMode,
+                                                  quickdns::UiStyle uiStyle,
                                                   const std::wstring& defaultPriIp,
                                                   const std::wstring& defaultSecIp) {
-    AddProfileDialog dlg(hParent, hInstance, isDarkMode, defaultPriIp, defaultSecIp);
+    AddProfileDialog dlg(hParent, hInstance, isDarkMode, uiStyle, defaultPriIp, defaultSecIp);
     if (!dlg.create_dialog_window()) {
         return std::nullopt;
     }
@@ -782,29 +757,29 @@ std::optional<DnsProfile> AddProfileDialog::show(HWND hParent, HINSTANCE hInstan
 }
 
 AddProfileDialog::AddProfileDialog(HWND hParent, HINSTANCE hInstance, bool isDarkMode,
+                                   quickdns::UiStyle uiStyle,
                                    const std::wstring& defaultPriIp,
                                    const std::wstring& defaultSecIp)
     : m_hParent(hParent)
     , m_hInstance(hInstance)
     , m_isDarkMode(isDarkMode)
+    , m_uiStyle(uiStyle)
     , m_defaultPriIp(defaultPriIp)
     , m_defaultSecIp(defaultSecIp)
 {
     m_dpi = query_window_dpi(m_hParent);
-    auto pal = quickdns::GetPalette(m_isDarkMode);
+    auto pal = quickdns::GetPalette(m_isDarkMode, m_uiStyle);
     m_hbrBg = CreateSolidBrush(pal.bg);
     m_hbrCard = CreateSolidBrush(pal.cardBg);
-    m_hbrInput = CreateSolidBrush(pal.bg);
+    m_hbrInput = CreateSolidBrush(pal.surfaceRaised);
 
     setup_fonts(static_cast<float>(m_dpi) / 96.0f);
 }
 
 AddProfileDialog::~AddProfileDialog() {
     if (m_hFontRegular) DeleteObject(m_hFontRegular);
-    if (m_hFontBold) DeleteObject(m_hFontBold);
-    if (m_hFontHeader) DeleteObject(m_hFontHeader);
-    if (m_hFontSmall) DeleteObject(m_hFontSmall);
-    if (m_hFontSmallBold) DeleteObject(m_hFontSmallBold);
+    if (m_hFontSemibold) DeleteObject(m_hFontSemibold);
+    if (m_hFontMono) DeleteObject(m_hFontMono);
 
     if (m_hbrBg) DeleteObject(m_hbrBg);
     if (m_hbrCard) DeleteObject(m_hbrCard);
@@ -815,49 +790,35 @@ AddProfileDialog::~AddProfileDialog() {
 
 void AddProfileDialog::setup_fonts(float scale) {
     scale = std::clamp(scale, 0.75f, 3.0f);
-    if (std::abs(m_activeFontScale - scale) < 0.005f && m_hFontRegular) {
+    if (std::abs(m_activeFontScale - scale) < 0.005f && m_hFontRegular && m_hFontSemibold && m_hFontMono) {
         return;
     }
     m_activeFontScale = scale;
 
-    if (m_hFontRegular) { DeleteObject(m_hFontRegular); m_hFontRegular = nullptr; }
-    if (m_hFontBold) { DeleteObject(m_hFontBold); m_hFontBold = nullptr; }
-    if (m_hFontHeader) { DeleteObject(m_hFontHeader); m_hFontHeader = nullptr; }
-    if (m_hFontSmall) { DeleteObject(m_hFontSmall); m_hFontSmall = nullptr; }
-    if (m_hFontSmallBold) { DeleteObject(m_hFontSmallBold); m_hFontSmallBold = nullptr; }
+    if (m_hFontRegular)  { DeleteObject(m_hFontRegular);  m_hFontRegular = nullptr; }
+    if (m_hFontSemibold) { DeleteObject(m_hFontSemibold); m_hFontSemibold = nullptr; }
+    if (m_hFontMono)     { DeleteObject(m_hFontMono);     m_hFontMono = nullptr; }
 
-    auto sc = [scale](int px) -> int {
-        return -std::max(8, static_cast<int>(std::lround(static_cast<float>(px) * scale)));
+    auto scPx = [scale](int px) -> int {
+        return std::max(8, static_cast<int>(std::lround(static_cast<float>(px) * scale)));
     };
 
-    const wchar_t* headerFace = quickdns::get_display_font_name();
-
-    m_hFontRegular = CreateFontW(sc(14), 0, 0, 0, FW_NORMAL, FALSE, FALSE, FALSE,
-        DEFAULT_CHARSET, OUT_DEFAULT_PRECIS, CLIP_DEFAULT_PRECIS,
-        CLEARTYPE_QUALITY, DEFAULT_PITCH | FF_DONTCARE, L"Segoe UI");
-
-    m_hFontBold = CreateFontW(sc(14), 0, 0, 0, FW_BOLD, FALSE, FALSE, FALSE,
-        DEFAULT_CHARSET, OUT_DEFAULT_PRECIS, CLIP_DEFAULT_PRECIS,
-        CLEARTYPE_QUALITY, DEFAULT_PITCH | FF_DONTCARE, L"Segoe UI");
-
-    m_hFontHeader = CreateFontW(sc(18), 0, 0, 0, FW_SEMIBOLD, FALSE, FALSE, FALSE,
-        DEFAULT_CHARSET, OUT_DEFAULT_PRECIS, CLIP_DEFAULT_PRECIS,
-        CLEARTYPE_QUALITY, DEFAULT_PITCH | FF_DONTCARE, headerFace);
-
-    m_hFontSmall = CreateFontW(sc(12), 0, 0, 0, FW_NORMAL, FALSE, FALSE, FALSE,
-        DEFAULT_CHARSET, OUT_DEFAULT_PRECIS, CLIP_DEFAULT_PRECIS,
-        CLEARTYPE_QUALITY, DEFAULT_PITCH | FF_DONTCARE, L"Segoe UI");
-
-    m_hFontSmallBold = CreateFontW(sc(12), 0, 0, 0, FW_BOLD, FALSE, FALSE, FALSE,
-        DEFAULT_CHARSET, OUT_DEFAULT_PRECIS, CLIP_DEFAULT_PRECIS,
-        CLEARTYPE_QUALITY, DEFAULT_PITCH | FF_DONTCARE, L"Segoe UI");
+    m_hFontRegular  = quickdns::create_ui_hfont(scPx(quickdns::UiMetrics::FONT_BODY), FW_NORMAL);
+    m_hFontSemibold = quickdns::create_ui_hfont(scPx(quickdns::UiMetrics::FONT_BODY), FW_SEMIBOLD);
+    m_hFontMono     = quickdns::create_mono_hfont(scPx(quickdns::UiMetrics::FONT_MONO), FW_NORMAL);
 }
 
 void AddProfileDialog::apply_fonts_to_controls() {
-    HWND edits[] = { m_hEditName, m_hEditPri, m_hEditSec, m_hEditDoh, m_hEditDesc };
-    for (HWND hEd : edits) {
+    HWND uiEdits[] = { m_hEditName, m_hEditDesc };
+    for (HWND hEd : uiEdits) {
         if (hEd && IsWindow(hEd)) {
             SendMessageW(hEd, WM_SETFONT, reinterpret_cast<WPARAM>(m_hFontRegular), TRUE);
+        }
+    }
+    HWND monoEdits[] = { m_hEditPri, m_hEditSec, m_hEditDoh };
+    for (HWND hEd : monoEdits) {
+        if (hEd && IsWindow(hEd)) {
+            SendMessageW(hEd, WM_SETFONT, reinterpret_cast<WPARAM>(m_hFontMono), TRUE);
         }
     }
     if (m_hCheckSmartDns && IsWindow(m_hCheckSmartDns)) {
@@ -948,14 +909,12 @@ bool AddProfileDialog::create_dialog_window() {
 }
 
 void AddProfileDialog::apply_theme() {
-    BOOL useDarkMode = m_isDarkMode ? TRUE : FALSE;
-    DwmSetWindowAttribute(m_hWnd, 20 /* DWMWA_USE_IMMERSIVE_DARK_MODE */, &useDarkMode, sizeof(useDarkMode));
-    DwmSetWindowAttribute(m_hWnd, 19, &useDarkMode, sizeof(useDarkMode));
-    DWORD cornerPref = 2; // DWMWCP_ROUND
-    DwmSetWindowAttribute(m_hWnd, 33 /* DWMWA_WINDOW_CORNER_PREFERENCE */, &cornerPref, sizeof(cornerPref));
+    quickdns::ApplyWindowStyleBackdrop(m_hWnd, m_isDarkMode, m_uiStyle);
 }
 
 AddProfileDialog::LayoutMetrics AddProfileDialog::compute_layout(int clientW, int clientH) const {
+    using M = quickdns::UiMetrics;
+
     float dpiScale = static_cast<float>(m_dpi) / 96.0f;
     float fitScaleH = (clientH > 0) ? (static_cast<float>(clientH) / static_cast<float>(DIALOG_CLIENT_HEIGHT)) : dpiScale;
     float s = std::clamp(std::min(dpiScale, fitScaleH), 0.75f, 3.0f);
@@ -965,94 +924,111 @@ AddProfileDialog::LayoutMetrics AddProfileDialog::compute_layout(int clientW, in
     };
 
     LayoutMetrics lm{};
-    lm.scale = s;
-    lm.marginX = sc(20);
-    lm.contentW = std::max(sc(220), clientW - 2 * lm.marginX);
+    lm.scale    = s;
+    lm.marginX  = sc(M::MARGIN_DIALOG); // 24
+    lm.contentW = std::max(sc(224), clientW - 2 * lm.marginX);
 
-    lm.headerTitleY = sc(14);
-    lm.headerSubY   = sc(39);
-    lm.headerSubH   = sc(20);
-    lm.headerSepY   = sc(66);
+    lm.headerTitleY = sc(M::SPACE_16);  // 16
+    lm.headerSubY   = sc(40);           // 16 + 24
+    lm.headerSubH   = sc(M::BODY_LINE_H); // 20
+    lm.headerSepY   = sc(72);           // 40 + 20 + 12
 
-    lm.cardTop  = sc(80);
-    lm.cardPadX = sc(16);
-    lm.innerX   = lm.marginX + lm.cardPadX;
-    lm.innerW   = std::max(sc(180), lm.contentW - 2 * lm.cardPadX);
-    lm.colGap   = sc(14);
-    lm.colW     = std::max(sc(80), (lm.innerW - lm.colGap) / 2);
+    lm.cardTop = sc(88);                // 72 + 16
+    lm.cardPad = sc(M::CARD_PAD);       // 16
+    lm.innerX  = lm.marginX + lm.cardPad;
+    lm.innerW  = std::max(sc(184), lm.contentW - 2 * lm.cardPad);
+    lm.colGap  = sc(M::GROUP_GAP);      // 16
+    lm.colW    = std::max(sc(80), (lm.innerW - lm.colGap) / 2);
 
-    lm.fieldH         = std::max(sc(30), sc(36));
-    lm.innerEditPadX  = sc(12);
-    lm.labelOffsetY   = sc(20);
+    lm.fieldH        = sc(M::ROW_DEFAULT); // 36
+    lm.innerEditPadX = sc(M::SPACE_12);    // 12
+    lm.labelOffsetY  = sc(M::LABEL_H + M::LABEL_GAP); // 20
 
-    int measuredFontH = sc(20);
-    if (m_hWnd && IsWindow(m_hWnd) && m_hFontRegular) {
+    int measuredUiH   = sc(M::BODY_LINE_H);
+    int measuredMonoH = sc(M::BODY_LINE_H);
+    if (m_hWnd && IsWindow(m_hWnd)) {
         HDC hdc = GetDC(m_hWnd);
         if (hdc) {
-            HGDIOBJ oldFont = SelectObject(hdc, m_hFontRegular);
-            TEXTMETRICW tm{};
-            if (GetTextMetricsW(hdc, &tm) && tm.tmHeight > 0) {
-                measuredFontH = static_cast<int>(tm.tmHeight) + sc(2);
+            if (m_hFontRegular) {
+                HGDIOBJ oldFont = SelectObject(hdc, m_hFontRegular);
+                TEXTMETRICW tm{};
+                if (GetTextMetricsW(hdc, &tm) && tm.tmHeight > 0) {
+                    measuredUiH = static_cast<int>(tm.tmHeight) + sc(2);
+                }
+                SelectObject(hdc, oldFont);
             }
-            SelectObject(hdc, oldFont);
+            if (m_hFontMono) {
+                HGDIOBJ oldFont = SelectObject(hdc, m_hFontMono);
+                TEXTMETRICW tm{};
+                if (GetTextMetricsW(hdc, &tm) && tm.tmHeight > 0) {
+                    measuredMonoH = static_cast<int>(tm.tmHeight) + sc(2);
+                }
+                SelectObject(hdc, oldFont);
+            }
             ReleaseDC(m_hWnd, hdc);
         }
     }
-    lm.innerEditH = std::clamp(measuredFontH, sc(16), std::max(sc(16), lm.fieldH - sc(6)));
+
+    lm.innerEditH       = std::clamp(measuredUiH,   sc(16), std::max(sc(16), lm.fieldH - sc(8)));
     lm.innerEditOffsetY = std::max(2, (lm.fieldH - lm.innerEditH) / 2);
+    lm.innerMonoH       = std::clamp(measuredMonoH, sc(16), std::max(sc(16), lm.fieldH - sc(8)));
+    lm.innerMonoOffsetY = std::max(2, (lm.fieldH - lm.innerMonoH) / 2);
 
-    lm.yName         = lm.cardTop + sc(35);
-    lm.yIpRow        = lm.yName + lm.fieldH + sc(35);
-    lm.cardInnerSepY = lm.yIpRow + lm.fieldH + sc(16);
-    lm.yDoh          = lm.cardInnerSepY + sc(34);
-    lm.yDesc         = lm.yDoh + lm.fieldH + sc(35);
-    lm.cardH         = (lm.yDesc + lm.fieldH + sc(16)) - lm.cardTop;
+    const int stepBetweenFields = lm.fieldH + sc(M::GROUP_GAP) + lm.labelOffsetY; // 36 + 16 + 20 = 72
+    lm.yName         = lm.cardTop + lm.cardPad + lm.labelOffsetY;                 // 88 + 16 + 20 = 124
+    lm.yIpRow        = lm.yName + stepBetweenFields;                              // 196
+    lm.cardInnerSepY = lm.yIpRow + lm.fieldH + sc(M::GROUP_GAP);                  // 248 (16 below IP row)
+    lm.yDoh          = lm.cardInnerSepY + sc(M::GROUP_GAP) + lm.labelOffsetY;     // 284 (16 below sep + 20 label)
+    lm.yDesc         = lm.yDoh + stepBetweenFields;                               // 356
+    lm.cardH         = (lm.yDesc + lm.fieldH + lm.cardPad) - lm.cardTop;          // 320
 
-    lm.ySmart = lm.cardTop + lm.cardH + sc(14);
+    lm.ySmart = lm.cardTop + lm.cardH + sc(M::SPACE_12);                          // 420
 
-    int subTextH = sc(28);
+    int subTextH = sc(M::BODY_LINE_H);
     if (m_hWnd && IsWindow(m_hWnd)) {
         HDC hdc = GetDC(m_hWnd);
         if (hdc) {
             Gdiplus::Graphics g(hdc);
             g.SetTextRenderingHint(Gdiplus::TextRenderingHintClearTypeGridFit);
-            Gdiplus::FontFamily ffRegular(L"Segoe UI");
-            Gdiplus::Font fontSub(&ffRegular, std::max(9.0f, 11.8f * s), Gdiplus::FontStyleRegular, Gdiplus::UnitPixel);
+            auto fontSub = quickdns::create_ui_font(static_cast<float>(M::FONT_SMALL) * s);
             Gdiplus::StringFormat sfSub;
             sfSub.SetTrimming(Gdiplus::StringTrimmingWord);
             sfSub.SetFormatFlags(Gdiplus::StringFormatFlagsNoClip);
             Gdiplus::RectF measuredBounds;
-            float maxSubW = static_cast<float>(std::max(sc(80), lm.contentW - sc(62)));
-            g.MeasureString(SMARTDNS_SUB_TEXT, -1, &fontSub, Gdiplus::SizeF(maxSubW, 0.0f), &sfSub, &measuredBounds);
-            subTextH = std::max(sc(20), static_cast<int>(std::ceil(measuredBounds.Height)));
+            // Reserve left pad (16) + right pad (16) + switch (36) + gap (16) = 84
+            float maxSubW = static_cast<float>(std::max(sc(80), lm.contentW - sc(84)));
+            g.MeasureString(SMARTDNS_SUB_TEXT, -1, fontSub.get(), Gdiplus::SizeF(maxSubW, 0.0f), &sfSub, &measuredBounds);
+            subTextH = std::max(sc(M::BODY_LINE_H), static_cast<int>(std::ceil(measuredBounds.Height)));
             ReleaseDC(m_hWnd, hdc);
         }
     }
-    lm.smartH = std::max(sc(72), sc(39) + subTextH + sc(11));
+    int rawSmartH = sc(M::ROW_DEFAULT) + subTextH + sc(M::SPACE_16);
+    int gridStep  = std::max(1, sc(M::SPACE_4));
+    lm.smartH     = std::max(sc(72), ((rawSmartH + gridStep - 1) / gridStep) * gridStep);
 
-    lm.btnH       = std::max(sc(32), sc(38));
-    lm.btnCancelW = sc(118);
-    lm.btnSaveW   = sc(196);
-    lm.btnGap     = sc(10);
+    lm.btnH       = sc(M::ROW_DEFAULT); // 36
+    lm.btnCancelW = sc(104);
+    lm.btnSaveW   = sc(168);
+    lm.btnGap     = sc(M::ITEM_GAP);    // 8
 
     if (lm.btnCancelW + lm.btnSaveW + lm.btnGap > lm.contentW) {
-        lm.btnCancelW = std::max(sc(70), (lm.contentW - lm.btnGap) * 2 / 5);
-        lm.btnSaveW   = std::max(sc(90), lm.contentW - lm.btnGap - lm.btnCancelW);
+        lm.btnCancelW = std::max(sc(72), (lm.contentW - lm.btnGap) * 2 / 5);
+        lm.btnSaveW   = std::max(sc(96), lm.contentW - lm.btnGap - lm.btnCancelW);
     }
 
-    int naturalFooterSepY = lm.ySmart + lm.smartH + sc(16);
-    int naturalButtonsY   = naturalFooterSepY + sc(14);
-    int bottomMargin      = sc(16);
+    int naturalFooterSepY = lm.ySmart + lm.smartH + sc(M::GROUP_GAP);   // +16
+    int naturalButtonsY   = naturalFooterSepY + sc(M::GROUP_GAP);       // +16
+    int bottomMargin      = sc(M::GROUP_GAP);                           // 16
 
     if (clientH > naturalButtonsY + lm.btnH + bottomMargin) {
         lm.yButtons   = clientH - lm.btnH - bottomMargin;
-        lm.footerSepY = lm.yButtons - sc(14);
+        lm.footerSepY = lm.yButtons - sc(M::GROUP_GAP);
     } else {
         lm.footerSepY = naturalFooterSepY;
         lm.yButtons   = naturalButtonsY;
-        if (clientH > 0 && lm.yButtons + lm.btnH + sc(8) > clientH) {
-            lm.yButtons   = std::max(lm.ySmart + lm.smartH + sc(8), clientH - lm.btnH - sc(8));
-            lm.footerSepY = std::max(lm.ySmart + lm.smartH + sc(4), lm.yButtons - sc(8));
+        if (clientH > 0 && lm.yButtons + lm.btnH + sc(M::SPACE_8) > clientH) {
+            lm.yButtons   = std::max(lm.ySmart + lm.smartH + sc(M::SPACE_8), clientH - lm.btnH - sc(M::SPACE_8));
+            lm.footerSepY = std::max(lm.ySmart + lm.smartH + sc(M::SPACE_4), lm.yButtons - sc(M::SPACE_8));
         }
     }
 
@@ -1085,31 +1061,31 @@ void AddProfileDialog::create_controls() {
         lm.innerX + lm.innerEditPadX, lm.yName + lm.innerEditOffsetY, fullEditW, lm.innerEditH,
         m_hWnd, reinterpret_cast<HMENU>(static_cast<INT_PTR>(IDC_EDIT_NAME)), m_hInstance, nullptr);
     SendMessageW(m_hEditName, WM_SETFONT, reinterpret_cast<WPARAM>(m_hFontRegular), TRUE);
-    SendMessageW(m_hEditName, EM_SETCUEBANNER, TRUE, reinterpret_cast<LPARAM>(L"Например: DNS-AI"));
+    SendMessageW(m_hEditName, EM_SETCUEBANNER, TRUE, reinterpret_cast<LPARAM>(L"DNS-AI"));
     attach_edit_effects(m_hEditName, static_cast<size_t>(FieldIndex::Name), 501);
 
     m_hEditPri = CreateWindowExW(0, WC_EDITW, L"",
         WS_CHILD | WS_VISIBLE | WS_TABSTOP | ES_AUTOHSCROLL,
-        lm.innerX + lm.innerEditPadX, lm.yIpRow + lm.innerEditOffsetY, colEditW, lm.innerEditH,
+        lm.innerX + lm.innerEditPadX, lm.yIpRow + lm.innerMonoOffsetY, colEditW, lm.innerMonoH,
         m_hWnd, reinterpret_cast<HMENU>(static_cast<INT_PTR>(IDC_EDIT_PRI_IPV4)), m_hInstance, nullptr);
-    SendMessageW(m_hEditPri, WM_SETFONT, reinterpret_cast<WPARAM>(m_hFontRegular), TRUE);
-    SendMessageW(m_hEditPri, EM_SETCUEBANNER, TRUE, reinterpret_cast<LPARAM>(L"Основной IPv4 (обязательно)"));
+    SendMessageW(m_hEditPri, WM_SETFONT, reinterpret_cast<WPARAM>(m_hFontMono), TRUE);
+    SendMessageW(m_hEditPri, EM_SETCUEBANNER, TRUE, reinterpret_cast<LPARAM>(L"194.87.196.13"));
     attach_edit_effects(m_hEditPri, static_cast<size_t>(FieldIndex::PrimaryIpv4), 502);
 
     m_hEditSec = CreateWindowExW(0, WC_EDITW, L"",
         WS_CHILD | WS_VISIBLE | WS_TABSTOP | ES_AUTOHSCROLL,
-        col2X + lm.innerEditPadX, lm.yIpRow + lm.innerEditOffsetY, col2EditW, lm.innerEditH,
+        col2X + lm.innerEditPadX, lm.yIpRow + lm.innerMonoOffsetY, col2EditW, lm.innerMonoH,
         m_hWnd, reinterpret_cast<HMENU>(static_cast<INT_PTR>(IDC_EDIT_SEC_IPV4)), m_hInstance, nullptr);
-    SendMessageW(m_hEditSec, WM_SETFONT, reinterpret_cast<WPARAM>(m_hFontRegular), TRUE);
-    SendMessageW(m_hEditSec, EM_SETCUEBANNER, TRUE, reinterpret_cast<LPARAM>(L"Вторичный IPv4 (необязательно)"));
+    SendMessageW(m_hEditSec, WM_SETFONT, reinterpret_cast<WPARAM>(m_hFontMono), TRUE);
+    SendMessageW(m_hEditSec, EM_SETCUEBANNER, TRUE, reinterpret_cast<LPARAM>(L"45.151.102.219"));
     attach_edit_effects(m_hEditSec, static_cast<size_t>(FieldIndex::SecondaryIpv4), 503);
 
     m_hEditDoh = CreateWindowExW(0, WC_EDITW, L"",
         WS_CHILD | WS_VISIBLE | WS_TABSTOP | ES_AUTOHSCROLL,
-        lm.innerX + lm.innerEditPadX, lm.yDoh + lm.innerEditOffsetY, fullEditW, lm.innerEditH,
+        lm.innerX + lm.innerEditPadX, lm.yDoh + lm.innerMonoOffsetY, fullEditW, lm.innerMonoH,
         m_hWnd, reinterpret_cast<HMENU>(static_cast<INT_PTR>(IDC_EDIT_DOH)), m_hInstance, nullptr);
-    SendMessageW(m_hEditDoh, WM_SETFONT, reinterpret_cast<WPARAM>(m_hFontRegular), TRUE);
-    SendMessageW(m_hEditDoh, EM_SETCUEBANNER, TRUE, reinterpret_cast<LPARAM>(L"https://.../dns-query (необязательно)"));
+    SendMessageW(m_hEditDoh, WM_SETFONT, reinterpret_cast<WPARAM>(m_hFontMono), TRUE);
+    SendMessageW(m_hEditDoh, EM_SETCUEBANNER, TRUE, reinterpret_cast<LPARAM>(L"https://dns.dns-ai.ru/dns-query"));
     attach_edit_effects(m_hEditDoh, static_cast<size_t>(FieldIndex::DohTemplate), 504);
 
     m_hEditDesc = CreateWindowExW(0, WC_EDITW, L"",
@@ -1117,7 +1093,7 @@ void AddProfileDialog::create_controls() {
         lm.innerX + lm.innerEditPadX, lm.yDesc + lm.innerEditOffsetY, fullEditW, lm.innerEditH,
         m_hWnd, reinterpret_cast<HMENU>(static_cast<INT_PTR>(IDC_EDIT_DESC)), m_hInstance, nullptr);
     SendMessageW(m_hEditDesc, WM_SETFONT, reinterpret_cast<WPARAM>(m_hFontRegular), TRUE);
-    SendMessageW(m_hEditDesc, EM_SETCUEBANNER, TRUE, reinterpret_cast<LPARAM>(L"Краткое описание или сервисы (необязательно)"));
+    SendMessageW(m_hEditDesc, EM_SETCUEBANNER, TRUE, reinterpret_cast<LPARAM>(L"Заметка или список сервисов"));
     attach_edit_effects(m_hEditDesc, static_cast<size_t>(FieldIndex::Description), 505);
 
     m_hCheckSmartDns = CreateWindowExW(0, WC_BUTTONW, SMARTDNS_CARD_TITLE,
@@ -1127,6 +1103,8 @@ void AddProfileDialog::create_controls() {
 
     auto* chkState = new SmartDnsCardState();
     chkState->pDlg = this;
+    chkState->checkAnim = m_isSmartDns ? 1.0f : 0.0f;
+    chkState->targetCheck = chkState->checkAnim;
     SetPropW(m_hCheckSmartDns, L"QuickDnsSmartCard", reinterpret_cast<HANDLE>(chkState));
     SetWindowSubclass(m_hCheckSmartDns, SmartDnsCardSubclassProc, 401, reinterpret_cast<DWORD_PTR>(chkState));
 
@@ -1148,7 +1126,7 @@ void AddProfileDialog::create_controls() {
 
     if (!m_defaultPriIp.empty()) {
         SetWindowTextW(m_hEditPri, m_defaultPriIp.c_str());
-        SetWindowTextW(m_hEditName, L"DNS Адаптера");
+        SetWindowTextW(m_hEditName, L"DNS адаптера");
     }
     if (!m_defaultSecIp.empty()) {
         SetWindowTextW(m_hEditSec, m_defaultSecIp.c_str());
@@ -1186,9 +1164,9 @@ void AddProfileDialog::reposition_controls() {
     m_fieldRects[static_cast<size_t>(FieldIndex::Description)]   = { lm.innerX, lm.yDesc,  lm.innerX + lm.innerW, lm.yDesc + lm.fieldH };
 
     if (m_hEditName) SetWindowPos(m_hEditName, nullptr, lm.innerX + lm.innerEditPadX, lm.yName + lm.innerEditOffsetY, fullEditW, lm.innerEditH, SWP_NOZORDER);
-    if (m_hEditPri)  SetWindowPos(m_hEditPri,  nullptr, lm.innerX + lm.innerEditPadX, lm.yIpRow + lm.innerEditOffsetY, colEditW, lm.innerEditH, SWP_NOZORDER);
-    if (m_hEditSec)  SetWindowPos(m_hEditSec,  nullptr, col2X + lm.innerEditPadX,     lm.yIpRow + lm.innerEditOffsetY, col2EditW, lm.innerEditH, SWP_NOZORDER);
-    if (m_hEditDoh)  SetWindowPos(m_hEditDoh,  nullptr, lm.innerX + lm.innerEditPadX, lm.yDoh + lm.innerEditOffsetY, fullEditW, lm.innerEditH, SWP_NOZORDER);
+    if (m_hEditPri)  SetWindowPos(m_hEditPri,  nullptr, lm.innerX + lm.innerEditPadX, lm.yIpRow + lm.innerMonoOffsetY, colEditW, lm.innerMonoH, SWP_NOZORDER);
+    if (m_hEditSec)  SetWindowPos(m_hEditSec,  nullptr, col2X + lm.innerEditPadX,     lm.yIpRow + lm.innerMonoOffsetY, col2EditW, lm.innerMonoH, SWP_NOZORDER);
+    if (m_hEditDoh)  SetWindowPos(m_hEditDoh,  nullptr, lm.innerX + lm.innerEditPadX, lm.yDoh + lm.innerMonoOffsetY, fullEditW, lm.innerMonoH, SWP_NOZORDER);
     if (m_hEditDesc) SetWindowPos(m_hEditDesc, nullptr, lm.innerX + lm.innerEditPadX, lm.yDesc + lm.innerEditOffsetY, fullEditW, lm.innerEditH, SWP_NOZORDER);
 
     m_smartCardRect = { lm.marginX, lm.ySmart, lm.marginX + lm.contentW, lm.ySmart + lm.smartH };
@@ -1220,48 +1198,24 @@ void AddProfileDialog::draw_custom_button(DRAWITEMSTRUCT* pDis) {
     int h = rc.bottom - rc.top;
     if (w <= 0 || h <= 0) return;
 
-    auto pal = quickdns::GetPalette(m_isDarkMode);
-    bool isPrimary = (pDis->CtlID == IDC_BTN_SAVE_PROFILE);
-    bool isDisabled = (pDis->itemState & ODS_DISABLED) != 0;
-    bool hasFocus = ((pDis->itemState & ODS_FOCUS) != 0) || (GetFocus() == pDis->hwndItem);
+    const auto pal = quickdns::GetPalette(m_isDarkMode, m_uiStyle);
+    const bool isPrimary  = (pDis->CtlID == IDC_BTN_SAVE_PROFILE);
+    const bool isDisabled = (pDis->itemState & ODS_DISABLED) != 0;
+    const bool hasFocus   = ((pDis->itemState & ODS_FOCUS) != 0) || (GetFocus() == pDis->hwndItem);
 
     auto* anim = reinterpret_cast<ButtonAnimationState*>(GetPropW(pDis->hwndItem, L"QuickDnsAnim"));
-    float hoverVal = anim ? anim->hover : 0.0f;
-    bool isPressed = (pDis->itemState & ODS_SELECTED) || (anim && anim->isPressed);
+    const float hoverVal = anim ? anim->hover : 0.0f;
+    const bool isHovered = anim && (anim->isTracking || hoverVal > 0.01f);
+    const bool isPressed = ((pDis->itemState & ODS_SELECTED) != 0) || (anim && anim->isPressed);
 
-    COLORREF baseBg, hoverBg, pressBg, baseBorder, hoverBorder, textColor;
-    if (isPrimary) {
-        if (isDisabled) {
-            baseBg = m_isDarkMode ? RGB(30, 42, 60) : RGB(210, 222, 238);
-            baseBorder = m_isDarkMode ? RGB(45, 58, 80) : RGB(180, 198, 222);
-            textColor = m_isDarkMode ? RGB(110, 128, 155) : RGB(130, 150, 180);
-            hoverBg = baseBg; pressBg = baseBg; hoverBorder = baseBorder;
-        } else {
-            baseBg = pal.btnPrimaryBg;
-            hoverBg = pal.btnPrimaryHover;
-            pressBg = pal.btnPrimaryPress;
-            baseBorder = pal.btnPrimaryBorder;
-            hoverBorder = pal.btnPrimaryHover;
-            textColor = pal.btnPrimaryText;
-        }
+    COLORREF textColor{};
+    if (isDisabled) {
+        textColor = pal.textDisabled;
+    } else if (isPrimary) {
+        textColor = pal.btnPrimaryText;
     } else {
-        if (isDisabled) {
-            baseBg = m_isDarkMode ? RGB(24, 27, 36) : RGB(241, 245, 249);
-            baseBorder = m_isDarkMode ? RGB(38, 43, 56) : RGB(226, 232, 240);
-            textColor = m_isDarkMode ? RGB(85, 95, 115) : RGB(148, 163, 184);
-            hoverBg = baseBg; pressBg = baseBg; hoverBorder = baseBorder;
-        } else {
-            baseBg = pal.btnUtilBg;
-            hoverBg = pal.btnUtilHover;
-            pressBg = pal.btnUtilPress;
-            baseBorder = hasFocus ? pal.accentBlue : pal.btnUtilBorder;
-            hoverBorder = m_isDarkMode ? RGB(75, 90, 115) : RGB(175, 192, 218);
-            textColor = pal.btnUtilText;
-        }
+        textColor = pal.btnUtilText;
     }
-
-    COLORREF curBg = isDisabled ? baseBg : (isPressed ? pressBg : quickdns::LerpColor(baseBg, hoverBg, hoverVal));
-    COLORREF curBorder = isDisabled ? baseBorder : quickdns::LerpColor(baseBorder, hoverBorder, hoverVal);
 
     HDC hdcMem = CreateCompatibleDC(hdc);
     HBITMAP hbmMem = CreateCompatibleBitmap(hdc, w, h);
@@ -1272,37 +1226,41 @@ void AddProfileDialog::draw_custom_button(DRAWITEMSTRUCT* pDis) {
     HGDIOBJ oldBmp = SelectObject(hdcMem, hbmMem);
 
     RECT rcLocal = { 0, 0, w, h };
-    HBRUSH hbrWin = CreateSolidBrush(pal.bg);
-    FillRect(hdcMem, &rcLocal, hbrWin);
-    DeleteObject(hbrWin);
+    const float s = dpf(1.0f);
+    const float shadowReserve = (!m_isDarkMode && m_uiStyle == quickdns::UiStyle::LiquidGlass) ? (1.0f * s) : 0.0f;
 
     {
         Gdiplus::Graphics g(hdcMem);
         g.SetSmoothingMode(Gdiplus::SmoothingModeAntiAlias);
         g.SetPixelOffsetMode(Gdiplus::PixelOffsetModeHalf);
 
-        const float radius = dpf(7.0f);
-        Gdiplus::GraphicsPath path;
-        quickdns::AddRoundedRect(path, Gdiplus::RectF(0.5f, 0.5f, static_cast<float>(w) - 1.0f, static_cast<float>(h) - 1.0f), radius);
+        paint_child_canvas_bg(g, pDis->hwndItem, w, h, pal, m_isDarkMode, m_uiStyle);
 
-        Gdiplus::SolidBrush br(Gdiplus::Color(255, GetRValue(curBg), GetGValue(curBg), GetBValue(curBg)));
-        g.FillPath(&br, &path);
+        const float radius = quickdns::ControlRadius(m_uiStyle) * s;
+        Gdiplus::RectF btnRc(0.5f, 0.5f, static_cast<float>(w) - 1.0f,
+                             static_cast<float>(h) - 1.0f - shadowReserve);
 
-        float penW = (isPrimary || hasFocus) ? dpf(1.4f) : dpf(1.0f);
-        Gdiplus::Pen pen(Gdiplus::Color(255, GetRValue(curBorder), GetGValue(curBorder), GetBValue(curBorder)), penW);
-        g.DrawPath(&pen, &path);
+        quickdns::DrawControlSurface(
+            g, btnRc, radius, pal, m_isDarkMode, m_uiStyle,
+            isPrimary, isHovered, isPressed, isDisabled, hoverVal, s);
 
         if (hasFocus && !isDisabled) {
-            Gdiplus::GraphicsPath focusPath;
-            quickdns::AddRoundedRect(focusPath,
-                Gdiplus::RectF(dpf(2.5f), dpf(2.5f), static_cast<float>(w) - dpf(5.0f), static_cast<float>(h) - dpf(5.0f)),
-                std::max(dpf(2.0f), radius - dpf(2.0f)));
-            Gdiplus::Color focusCol = isPrimary
-                ? Gdiplus::Color(150, 255, 255, 255)
-                : Gdiplus::Color(130, GetRValue(pal.accentBlue), GetGValue(pal.accentBlue), GetBValue(pal.accentBlue));
-            Gdiplus::Pen focusPen(focusCol, 1.0f);
-            focusPen.SetDashStyle(Gdiplus::DashStyleDot);
-            g.DrawPath(&focusPen, &focusPath);
+            if (isPrimary) {
+                // High-contrast inset ring against primary cobalt fill in both dark & light themes
+                quickdns::DrawFocusRing(g, pal, btnRc, radius, s);
+                float inset = 2.0f * s;
+                Gdiplus::RectF innerRc(btnRc.X + inset, btnRc.Y + inset,
+                                       btnRc.Width - 2.0f * inset, btnRc.Height - 2.0f * inset);
+                if (innerRc.Width > 0.0f && innerRc.Height > 0.0f) {
+                    Gdiplus::GraphicsPath innerPath;
+                    quickdns::AddRoundedRect(innerPath, innerRc, (std::max)(2.0f, radius - inset));
+                    Gdiplus::Pen innerPen(quickdns::ToGdip(pal.btnPrimaryText, 200),
+                                          quickdns::UiMetrics::HAIRLINE_PX * s);
+                    g.DrawPath(&innerPen, &innerPath);
+                }
+            } else {
+                quickdns::DrawFocusRing(g, pal, btnRc, radius, s);
+            }
         }
     }
 
@@ -1311,18 +1269,13 @@ void AddProfileDialog::draw_custom_button(DRAWITEMSTRUCT* pDis) {
 
     SetBkMode(hdcMem, TRANSPARENT);
     SetTextColor(hdcMem, textColor);
-    HFONT hFont = isPrimary ? m_hFontBold : m_hFontRegular;
+    HFONT hFont = isPrimary ? m_hFontSemibold : m_hFontRegular;
     HGDIOBJ oldFont = SelectObject(hdcMem, hFont);
 
     RECT rcText = rcLocal;
-    if (isPressed && !isDisabled) {
-        int off = std::max(1, dp(1));
-        rcText.left += off;
-        rcText.top += off;
-        rcText.right += off;
-        rcText.bottom += off;
+    if (shadowReserve > 0.0f) {
+        rcText.bottom -= static_cast<int>(std::lround(shadowReserve));
     }
-
     DrawTextW(hdcMem, btnText, -1, &rcText, DT_CENTER | DT_VCENTER | DT_SINGLELINE);
 
     SelectObject(hdcMem, oldFont);
@@ -1367,7 +1320,7 @@ void AddProfileDialog::on_save() {
     if (nameStr.empty()) {
         m_fieldErrors[static_cast<size_t>(FieldIndex::Name)] = true;
         invalidate_field_box(static_cast<size_t>(FieldIndex::Name));
-        MessageBoxW(m_hWnd, L"Пожалуйста, введите название профиля.", L"Ошибка ввода", MB_OK | MB_ICONWARNING);
+        MessageBoxW(m_hWnd, L"Введите название профиля.", L"Проверка профиля", MB_OK | MB_ICONWARNING);
         SetFocus(m_hEditName);
         return;
     }
@@ -1375,7 +1328,7 @@ void AddProfileDialog::on_save() {
     if (priStr.empty() || !quickdns::DnsManager::is_valid_ipv4(priStr)) {
         m_fieldErrors[static_cast<size_t>(FieldIndex::PrimaryIpv4)] = true;
         invalidate_field_box(static_cast<size_t>(FieldIndex::PrimaryIpv4));
-        MessageBoxW(m_hWnd, L"Пожалуйста, укажите корректный основной IPv4 адрес (например, 194.87.196.13 или 94.140.14.14).", L"Некорректный IP", MB_OK | MB_ICONWARNING);
+        MessageBoxW(m_hWnd, L"Укажите корректный основной IPv4-адрес (например, 194.87.196.13 или 94.140.14.14).", L"Некорректный адрес", MB_OK | MB_ICONWARNING);
         SetFocus(m_hEditPri);
         return;
     }
@@ -1383,7 +1336,7 @@ void AddProfileDialog::on_save() {
     if (!secStr.empty() && !quickdns::DnsManager::is_valid_ipv4(secStr)) {
         m_fieldErrors[static_cast<size_t>(FieldIndex::SecondaryIpv4)] = true;
         invalidate_field_box(static_cast<size_t>(FieldIndex::SecondaryIpv4));
-        MessageBoxW(m_hWnd, L"Вторичный адрес должен быть корректным IPv4 адресом (или оставьте это поле пустым).", L"Некорректный IP", MB_OK | MB_ICONWARNING);
+        MessageBoxW(m_hWnd, L"Резервный адрес должен быть корректным IPv4-адресом (или оставьте поле пустым).", L"Некорректный адрес", MB_OK | MB_ICONWARNING);
         SetFocus(m_hEditSec);
         return;
     }
@@ -1391,7 +1344,7 @@ void AddProfileDialog::on_save() {
     if (!dohStr.empty() && !quickdns::DnsManager::is_valid_doh_template(dohStr)) {
         m_fieldErrors[static_cast<size_t>(FieldIndex::DohTemplate)] = true;
         invalidate_field_box(static_cast<size_t>(FieldIndex::DohTemplate));
-        MessageBoxW(m_hWnd, L"Некорректный адрес DoH-шаблона. Шаблон должен начинаться с https:// и содержать корректный URL.", L"Ошибка ввода", MB_OK | MB_ICONWARNING);
+        MessageBoxW(m_hWnd, L"Шаблон DoH должен начинаться с https:// и содержать корректный адрес.", L"Проверка профиля", MB_OK | MB_ICONWARNING);
         SetFocus(m_hEditDoh);
         return;
     }
@@ -1462,7 +1415,8 @@ LRESULT AddProfileDialog::handle_message(HWND hWnd, UINT uMsg, WPARAM wParam, LP
 
     case WM_GETMINMAXINFO: {
         auto* pMMI = reinterpret_cast<MINMAXINFO*>(lParam);
-        RECT rcMin = { 0, 0, MulDiv(480, static_cast<int>(m_dpi), 96), MulDiv(530, static_cast<int>(m_dpi), 96) };
+        RECT rcMin = { 0, 0, MulDiv(DIALOG_MIN_CLIENT_W, static_cast<int>(m_dpi), 96),
+                             MulDiv(DIALOG_MIN_CLIENT_H, static_cast<int>(m_dpi), 96) };
         adjust_window_rect_for_dpi(&rcMin, static_cast<DWORD>(GetWindowLongW(hWnd, GWL_STYLE)),
                                    FALSE, static_cast<DWORD>(GetWindowLongW(hWnd, GWL_EXSTYLE)), m_dpi);
         int minW = rcMin.right - rcMin.left;
@@ -1600,122 +1554,72 @@ LRESULT AddProfileDialog::handle_message(HWND hWnd, UINT uMsg, WPARAM wParam, LP
         }
         HGDIOBJ oldBmp = SelectObject(hdcMem, hbmMem);
 
-        auto pal = quickdns::GetPalette(m_isDarkMode);
-
-        HBRUSH hbrBg = CreateSolidBrush(pal.bg);
-        FillRect(hdcMem, &rc, hbrBg);
-        DeleteObject(hbrBg);
+        const auto pal = quickdns::GetPalette(m_isDarkMode, m_uiStyle);
 
         {
+            using M = quickdns::UiMetrics;
+
             Gdiplus::Graphics g(hdcMem);
             g.SetSmoothingMode(Gdiplus::SmoothingModeAntiAlias);
             g.SetPixelOffsetMode(Gdiplus::PixelOffsetModeHalf);
             g.SetTextRenderingHint(Gdiplus::TextRenderingHintClearTypeGridFit);
 
+            quickdns::PaintWindowCanvas(g, rc, pal, m_isDarkMode, m_uiStyle);
+
             LayoutMetrics lm = compute_layout(w, h);
             const float s = lm.scale;
 
-            Gdiplus::FontFamily ffRegular(L"Segoe UI");
-            Gdiplus::FontFamily ffDisplay(L"Segoe UI Variable Display");
-            const Gdiplus::FontFamily* pDisplay = ffDisplay.IsAvailable() ? &ffDisplay : &ffRegular;
+            auto fontHeader    = quickdns::create_ui_semibold_font(static_cast<float>(M::FONT_TITLE) * s);
+            auto fontSmall     = quickdns::create_ui_font(static_cast<float>(M::FONT_SMALL) * s);
+            auto fontMonoSmall = quickdns::create_mono_font(static_cast<float>(M::FONT_SMALL) * s);
 
-            Gdiplus::Font fontHeader(pDisplay, 18.0f * s, Gdiplus::FontStyleBold, Gdiplus::UnitPixel);
-            Gdiplus::Font fontSub(&ffRegular, 12.0f * s, Gdiplus::FontStyleRegular, Gdiplus::UnitPixel);
-            Gdiplus::Font fontLabel(&ffRegular, 12.3f * s, Gdiplus::FontStyleBold, Gdiplus::UnitPixel);
-            Gdiplus::Font fontHint(&ffRegular, 11.2f * s, Gdiplus::FontStyleRegular, Gdiplus::UnitPixel);
-            Gdiplus::Font fontBadge(&ffRegular, 10.8f * s, Gdiplus::FontStyleBold, Gdiplus::UnitPixel);
+            Gdiplus::SolidBrush textPriBr(quickdns::ToGdip(pal.textPrimary));
+            Gdiplus::SolidBrush textSecBr(quickdns::ToGdip(pal.textSecondary));
+            Gdiplus::SolidBrush textMutedBr(quickdns::ToGdip(pal.textMuted));
 
-            Gdiplus::SolidBrush textPriBr(Gdiplus::Color(255, GetRValue(pal.textPrimary), GetGValue(pal.textPrimary), GetBValue(pal.textPrimary)));
-            Gdiplus::SolidBrush textSecBr(Gdiplus::Color(255, GetRValue(pal.textSecondary), GetGValue(pal.textSecondary), GetBValue(pal.textSecondary)));
-            Gdiplus::SolidBrush textMutedBr(Gdiplus::Color(255, GetRValue(pal.textMuted), GetGValue(pal.textMuted), GetBValue(pal.textMuted)));
-            Gdiplus::SolidBrush accentBlueBr(Gdiplus::Color(255, GetRValue(pal.accentBlue), GetGValue(pal.accentBlue), GetBValue(pal.accentBlue)));
+            Gdiplus::Pen hairlinePen(quickdns::HairlineGdipColor(pal), M::HAIRLINE_PX * s);
 
-            // 1. Top Header Bar (Title + Live Mode Pill + Subtitle + Bottom Separator)
-            g.DrawString(HEADER_TITLE_TEXT, -1, &fontHeader,
+            // 1. Top Header (Title + Calm Subtitle + Hairline Divider)
+            g.DrawString(HEADER_TITLE_TEXT, -1, fontHeader.get(),
                 Gdiplus::PointF(static_cast<float>(lm.marginX), static_cast<float>(lm.headerTitleY)), &textPriBr);
-
-            {
-                const wchar_t* modeBadgeLabel = m_isSmartDns ? L"SmartDNS профиль" : L"Кастомный DNS";
-                Gdiplus::StringFormat sfCenter(Gdiplus::StringFormat::GenericTypographic());
-                sfCenter.SetAlignment(Gdiplus::StringAlignmentCenter);
-                sfCenter.SetLineAlignment(Gdiplus::StringAlignmentCenter);
-
-                Gdiplus::RectF titleBounds;
-                g.MeasureString(HEADER_TITLE_TEXT, -1, &fontHeader, Gdiplus::PointF(0.0f, 0.0f), &titleBounds);
-
-                Gdiplus::RectF badgeBounds;
-                g.MeasureString(modeBadgeLabel, -1, &fontBadge, Gdiplus::PointF(0.0f, 0.0f), &sfCenter, &badgeBounds);
-
-                float pillW = badgeBounds.Width + 20.0f * s;
-                float pillH = 22.0f * s;
-                float pillX = static_cast<float>(lm.marginX + lm.contentW) - pillW;
-                float pillY = static_cast<float>(lm.headerTitleY) + 1.0f * s;
-
-                if (pillX > static_cast<float>(lm.marginX) + titleBounds.Width + 12.0f * s) {
-                    Gdiplus::RectF pillRc(pillX, pillY, pillW, pillH);
-                    Gdiplus::GraphicsPath pillPath;
-                    quickdns::AddRoundedRect(pillPath, pillRc, 5.0f * s);
-
-                    Gdiplus::Color pFill = m_isSmartDns
-                        ? (m_isDarkMode ? Gdiplus::Color(46, 34, 197, 94) : Gdiplus::Color(30, 22, 163, 74))
-                        : (m_isDarkMode ? Gdiplus::Color(38, 59, 130, 246) : Gdiplus::Color(24, 37, 99, 235));
-                    Gdiplus::Color pBorder = m_isSmartDns
-                        ? (m_isDarkMode ? Gdiplus::Color(150, 34, 197, 94) : Gdiplus::Color(140, 22, 163, 74))
-                        : (m_isDarkMode ? Gdiplus::Color(130, 96, 165, 250) : Gdiplus::Color(115, 52, 98, 150));
-                    Gdiplus::Color pText = m_isSmartDns
-                        ? (m_isDarkMode ? Gdiplus::Color(255, 74, 222, 128) : Gdiplus::Color(255, 21, 128, 61))
-                        : Gdiplus::Color(255, GetRValue(pal.accentBlue), GetGValue(pal.accentBlue), GetBValue(pal.accentBlue));
-
-                    Gdiplus::SolidBrush pFillBr(pFill);
-                    Gdiplus::Pen pPen(pBorder, 1.0f);
-                    Gdiplus::SolidBrush pTxtBr(pText);
-                    g.FillPath(&pFillBr, &pillPath);
-                    g.DrawPath(&pPen, &pillPath);
-                    g.DrawString(modeBadgeLabel, -1, &fontBadge, pillRc, &sfCenter, &pTxtBr);
-                }
-            }
 
             Gdiplus::StringFormat sfSingle;
             sfSingle.SetTrimming(Gdiplus::StringTrimmingEllipsisCharacter);
             sfSingle.SetFormatFlags(Gdiplus::StringFormatFlagsNoWrap);
 
-            g.DrawString(HEADER_SUB_TEXT, -1, &fontSub,
+            g.DrawString(HEADER_SUB_TEXT, -1, fontSmall.get(),
                 Gdiplus::RectF(static_cast<float>(lm.marginX), static_cast<float>(lm.headerSubY),
                                static_cast<float>(lm.contentW), static_cast<float>(lm.headerSubH)),
                 &sfSingle, &textSecBr);
 
-            Gdiplus::Pen sepPen(Gdiplus::Color(255, GetRValue(pal.separator), GetGValue(pal.separator), GetBValue(pal.separator)), 1.0f);
-            g.DrawLine(&sepPen,
+            g.DrawLine(&hairlinePen,
                 static_cast<float>(lm.marginX), static_cast<float>(lm.headerSepY) + 0.5f,
                 static_cast<float>(lm.marginX + lm.contentW), static_cast<float>(lm.headerSepY) + 0.5f);
 
-            // 2. Main Configuration GDI+ Card
+            // 2. Main Configuration Card
             Gdiplus::RectF mainCardRc(
                 static_cast<float>(lm.marginX) + 0.5f,
                 static_cast<float>(lm.cardTop) + 0.5f,
                 static_cast<float>(lm.contentW) - 1.0f,
                 static_cast<float>(lm.cardH) - 1.0f);
-            Gdiplus::GraphicsPath mainCardPath;
-            quickdns::AddRoundedRect(mainCardPath, mainCardRc, 10.0f * s);
+            quickdns::DrawSurfaceCard(
+                g, mainCardRc, quickdns::CardRadius(m_uiStyle) * s,
+                pal, m_isDarkMode, m_uiStyle, /*elevated=*/false, s);
 
-            Gdiplus::SolidBrush cardBgBr(Gdiplus::Color(255, GetRValue(pal.cardBg), GetGValue(pal.cardBg), GetBValue(pal.cardBg)));
-            Gdiplus::Pen cardBorderPen(Gdiplus::Color(255, GetRValue(pal.cardBorder), GetGValue(pal.cardBorder), GetBValue(pal.cardBorder)), 1.0f);
-            g.FillPath(&cardBgBr, &mainCardPath);
-            g.DrawPath(&cardBorderPen, &mainCardPath);
-
-            // Subtle inner horizontal divider separating IPv4 addresses from DoH & Description
-            Gdiplus::Pen innerSepPen(Gdiplus::Color(85, GetRValue(pal.separator), GetGValue(pal.separator), GetBValue(pal.separator)), 1.0f);
-            g.DrawLine(&innerSepPen,
+            // Inner horizontal hairline dividing IPv4 addresses from DoH & Description
+            g.DrawLine(&hairlinePen,
                 static_cast<float>(lm.innerX), static_cast<float>(lm.cardInnerSepY) + 0.5f,
                 static_cast<float>(lm.innerX + lm.innerW), static_cast<float>(lm.cardInnerSepY) + 0.5f);
 
-            Gdiplus::SolidBrush inputBgBr(Gdiplus::Color(255, GetRValue(pal.bg), GetGValue(pal.bg), GetBValue(pal.bg)));
+            Gdiplus::SolidBrush inputBgBr(quickdns::ToGdip(pal.surfaceRaised));
             Gdiplus::StringFormat sfRight;
             sfRight.SetAlignment(Gdiplus::StringAlignmentFar);
             sfRight.SetTrimming(Gdiplus::StringTrimmingEllipsisCharacter);
             sfRight.SetFormatFlags(Gdiplus::StringFormatFlagsNoWrap);
 
-            auto drawInputBox = [&](FieldIndex idx, const wchar_t* label, const wchar_t* rightHint, bool isRequired) {
+            const float inputRadius = quickdns::ControlRadius(m_uiStyle) * s;
+
+            auto drawInputBox = [&](FieldIndex idx, const wchar_t* label, const wchar_t* optionalHint) {
                 const size_t i = static_cast<size_t>(idx);
                 const RECT& box = m_fieldRects[i];
                 const float bx = static_cast<float>(box.left);
@@ -1723,19 +1627,19 @@ LRESULT AddProfileDialog::handle_message(HWND hWnd, UINT uMsg, WPARAM wParam, LP
                 const float bw = static_cast<float>(box.right - box.left);
                 const float bh = static_cast<float>(box.bottom - box.top);
 
+                // Strictly aligned to bx (0px nudge)
                 const float lblY = by - static_cast<float>(lm.labelOffsetY);
-                g.DrawString(label, -1, &fontLabel, Gdiplus::PointF(bx + 2.0f * s, lblY), &textPriBr);
+                g.DrawString(label, -1, fontSmall.get(), Gdiplus::PointF(bx, lblY), &textSecBr);
 
-                if (rightHint && rightHint[0] != L'\0') {
+                if (optionalHint && optionalHint[0] != L'\0') {
                     Gdiplus::RectF lblBounds;
-                    g.MeasureString(label, -1, &fontLabel, Gdiplus::PointF(0.0f, 0.0f), &lblBounds);
-                    float hintLeft = bx + lblBounds.Width + 8.0f * s;
-                    float hintW = (bx + bw - 2.0f * s) - hintLeft;
+                    g.MeasureString(label, -1, fontSmall.get(), Gdiplus::PointF(0.0f, 0.0f), &lblBounds);
+                    float hintLeft = bx + lblBounds.Width + static_cast<float>(M::ITEM_GAP) * s;
+                    float hintW = (bx + bw) - hintLeft;
                     if (hintW > 40.0f * s) {
-                        const Gdiplus::Brush* pHintBr = isRequired ? &accentBlueBr : &textMutedBr;
-                        g.DrawString(rightHint, -1, &fontHint,
-                            Gdiplus::RectF(hintLeft, lblY + 1.0f * s, hintW, 18.0f * s),
-                            &sfRight, pHintBr);
+                        g.DrawString(optionalHint, -1, fontSmall.get(),
+                            Gdiplus::RectF(hintLeft, lblY, hintW, static_cast<float>(M::LABEL_H) * s),
+                            &sfRight, &textMutedBr);
                     }
                 }
 
@@ -1743,61 +1647,117 @@ LRESULT AddProfileDialog::handle_message(HWND hWnd, UINT uMsg, WPARAM wParam, LP
                 const bool isHovered = m_fieldEditHovered[i] || (m_hoveredContainerField == static_cast<int>(i));
                 const bool hasError  = m_fieldErrors[i];
 
-                // Soft outer focus / validation glow
-                if (hasError || isFocused) {
-                    COLORREF glowRef = hasError ? pal.accentRed : pal.accentBlue;
-                    Gdiplus::RectF glowRc(bx - 1.5f * s, by - 1.5f * s, bw + 3.0f * s, bh + 3.0f * s);
-                    Gdiplus::GraphicsPath glowPath;
-                    quickdns::AddRoundedRect(glowPath, glowRc, 7.5f * s);
-                    Gdiplus::Pen glowPen(Gdiplus::Color(m_isDarkMode ? 45 : 32, GetRValue(glowRef), GetGValue(glowRef), GetBValue(glowRef)), 2.5f * s);
-                    g.DrawPath(&glowPen, &glowPath);
-                }
-
                 Gdiplus::RectF rcInput(bx + 0.5f, by + 0.5f, bw - 1.0f, bh - 1.0f);
                 Gdiplus::GraphicsPath inputPath;
-                quickdns::AddRoundedRect(inputPath, rcInput, 6.0f * s);
+                quickdns::AddRoundedRect(inputPath, rcInput, inputRadius);
+                // Opaque pal.surfaceRaised fill matches WM_CTLCOLOREDIT so EDIT child has zero seams
                 g.FillPath(&inputBgBr, &inputPath);
 
-                COLORREF borderCol = pal.cardBorder;
-                float borderW = 1.0f;
-                if (hasError) {
-                    borderCol = pal.accentRed;
-                    borderW = 1.5f * s;
-                } else if (isFocused) {
-                    borderCol = m_isDarkMode ? RGB(96, 165, 250) : RGB(37, 99, 235);
-                    borderW = 1.5f * s;
-                } else if (isHovered) {
-                    borderCol = m_isDarkMode ? RGB(78, 94, 122) : RGB(168, 186, 214);
-                    borderW = 1.2f * s;
+                if (m_uiStyle == quickdns::UiStyle::LiquidGlass) {
+                    // Subtle optical top-edge rim highlight kept strictly in the 8px padding above the EDIT rect
+                    Gdiplus::GraphicsState st = g.Save();
+                    g.SetClip(&inputPath, Gdiplus::CombineModeIntersect);
+                    const float rimClipH = std::max(3.0f, 3.0f * s);
+                    g.SetClip(Gdiplus::RectF(rcInput.X, rcInput.Y, rcInput.Width, rimClipH), Gdiplus::CombineModeIntersect);
+                    const float inset = 0.75f * s;
+                    Gdiplus::RectF innerRc(rcInput.X + inset, rcInput.Y + inset,
+                                           rcInput.Width - 2.0f * inset, rcInput.Height - 2.0f * inset);
+                    if (innerRc.Width > 2.0f && innerRc.Height > 2.0f) {
+                        Gdiplus::GraphicsPath innerPath;
+                        quickdns::AddRoundedRect(innerPath, innerRc, (std::max)(2.0f, inputRadius - inset));
+                        Gdiplus::Pen rimHiPen(
+                            Gdiplus::Color(m_isDarkMode ? (isHovered ? 38 : 24) : (isHovered ? 190 : 155), 255, 255, 255),
+                            M::HAIRLINE_PX * s);
+                        g.DrawPath(&rimHiPen, &innerPath);
+                    }
+                    g.Restore(st);
                 }
 
-                Gdiplus::Pen borderPen(Gdiplus::Color(255, GetRValue(borderCol), GetGValue(borderCol), GetBValue(borderCol)), borderW);
-                g.DrawPath(&borderPen, &inputPath);
+                if (hasError) {
+                    Gdiplus::Pen errPen(quickdns::ToGdip(pal.accentRed), M::FOCUS_RING_PX * s);
+                    g.DrawPath(&errPen, &inputPath);
+                } else {
+                    if (m_uiStyle == quickdns::UiStyle::LiquidGlass) {
+                        Gdiplus::Pen glassBorderPen(
+                            quickdns::ToGdip(pal.hairline, static_cast<BYTE>(isHovered ? 235 : 185)),
+                            M::HAIRLINE_PX * s);
+                        g.DrawPath(&glassBorderPen, &inputPath);
+                    } else {
+                        BYTE alpha = isHovered ? 40 : quickdns::HAIRLINE_ALPHA;
+                        Gdiplus::Pen borderPen(quickdns::HairlineGdipColor(pal, alpha), M::HAIRLINE_PX * s);
+                        g.DrawPath(&borderPen, &inputPath);
+                    }
+                    if (isFocused) {
+                        quickdns::DrawFocusRing(g, pal, rcInput, inputRadius, s);
+                    }
+                }
             };
 
-            drawInputBox(FieldIndex::Name,          L"Название профиля",           L"Обязательно",            true);
-            drawInputBox(FieldIndex::PrimaryIpv4,   L"Основной DNS IPv4",          L"Обязательно",            true);
-            drawInputBox(FieldIndex::SecondaryIpv4, L"Вторичный DNS IPv4",         L"Необязательно",          false);
-            drawInputBox(FieldIndex::DohTemplate,   L"DNS over HTTPS (DoH) шаблон", L"Необязательно \u2022 Win11+", false);
-            drawInputBox(FieldIndex::Description,   L"Описание или заметка",       L"Необязательно",          false);
+            drawInputBox(FieldIndex::Name,          L"Название профиля",           L"");
+            drawInputBox(FieldIndex::PrimaryIpv4,   L"Основной IPv4",              L"");
+            drawInputBox(FieldIndex::SecondaryIpv4, L"Резервный IPv4",             L"Необязательно");
+            drawInputBox(FieldIndex::DohTemplate,   L"Шаблон DNS over HTTPS (DoH)", L"Необязательно \u00B7 Windows 11 и новее");
+            drawInputBox(FieldIndex::Description,   L"Описание",                   L"Необязательно");
 
-            // 3. Footer Action Bar Separator + Keyboard Shortcut Hint
-            g.DrawLine(&sepPen,
+            // 3. Footer Hairline + Keycap Shortcuts
+            g.DrawLine(&hairlinePen,
                 static_cast<float>(lm.marginX), static_cast<float>(lm.footerSepY) + 0.5f,
                 static_cast<float>(lm.marginX + lm.contentW), static_cast<float>(lm.footerSepY) + 0.5f);
 
-            const int saveX = lm.marginX + lm.contentW - lm.btnSaveW;
-            const int cancelX = saveX - lm.btnGap - lm.btnCancelW;
-            const int availHintW = cancelX - lm.marginX - static_cast<int>(12.0f * s);
-            if (availHintW >= static_cast<int>(165.0f * s)) {
+            const int saveX      = lm.marginX + lm.contentW - lm.btnSaveW;
+            const int cancelX    = saveX - lm.btnGap - lm.btnCancelW;
+            const int availHintW = cancelX - lm.marginX - static_cast<int>(static_cast<float>(M::GROUP_GAP) * s);
+            if (availHintW >= static_cast<int>(212.0f * s)) {
+                Gdiplus::StringFormat sfCapCenter(Gdiplus::StringFormat::GenericTypographic());
+                sfCapCenter.SetAlignment(Gdiplus::StringAlignmentCenter);
+                sfCapCenter.SetLineAlignment(Gdiplus::StringAlignmentCenter);
+
                 Gdiplus::StringFormat sfVCenter;
                 sfVCenter.SetLineAlignment(Gdiplus::StringAlignmentCenter);
-                sfVCenter.SetTrimming(Gdiplus::StringTrimmingEllipsisCharacter);
                 sfVCenter.SetFormatFlags(Gdiplus::StringFormatFlagsNoWrap);
-                g.DrawString(L"Enter \u2014 сохранить  \u2022  Esc \u2014 отмена", -1, &fontHint,
-                    Gdiplus::RectF(static_cast<float>(lm.marginX), static_cast<float>(lm.yButtons),
-                                   static_cast<float>(availHintW), static_cast<float>(lm.btnH)),
-                    &sfVCenter, &textMutedBr);
+
+                Gdiplus::SolidBrush capFillBr(quickdns::ToGdip(pal.surfaceRaised));
+                Gdiplus::Pen capBorderPen(quickdns::HairlineGdipColor(pal, 28), M::HAIRLINE_PX * s);
+
+                const float capH      = static_cast<float>(M::SPACE_20) * s;
+                const float capY      = static_cast<float>(lm.yButtons) + (static_cast<float>(lm.btnH) - capH) * 0.5f;
+                const float capRadius = quickdns::TagRadius(m_uiStyle) * s;
+
+                auto drawKeycapHint = [&](float curX, const wchar_t* keyTxt, const wchar_t* descTxt) -> float {
+                    Gdiplus::RectF keyBounds;
+                    g.MeasureString(keyTxt, -1, fontMonoSmall.get(), Gdiplus::PointF(0.0f, 0.0f), &sfCapCenter, &keyBounds);
+                    float capW = std::max(28.0f * s, std::ceil(keyBounds.Width) + static_cast<float>(M::SPACE_12) * s);
+
+                    Gdiplus::RectF capRc(curX + 0.5f, capY + 0.5f, capW - 1.0f, capH - 1.0f);
+                    if (m_uiStyle == quickdns::UiStyle::LiquidGlass) {
+                        quickdns::DrawControlSurface(
+                            g, capRc, capRadius, pal, m_isDarkMode, m_uiStyle,
+                            /*isPrimary=*/false, /*isHovered=*/false, /*isPressed=*/false,
+                            /*isDisabled=*/false, /*hoverT=*/0.0f, s);
+                    } else {
+                        Gdiplus::GraphicsPath capPath;
+                        quickdns::AddRoundedRect(capPath, capRc, capRadius);
+                        g.FillPath(&capFillBr, &capPath);
+                        g.DrawPath(&capBorderPen, &capPath);
+                    }
+                    g.DrawString(keyTxt, -1, fontMonoSmall.get(), capRc, &sfCapCenter, &textSecBr);
+
+                    float lblX = curX + capW + static_cast<float>(M::ITEM_GAP) * s;
+                    Gdiplus::RectF descBounds;
+                    g.MeasureString(descTxt, -1, fontSmall.get(), Gdiplus::PointF(0.0f, 0.0f), &descBounds);
+                    float lblW = std::ceil(descBounds.Width) + 4.0f * s;
+
+                    g.DrawString(descTxt, -1, fontSmall.get(),
+                        Gdiplus::RectF(lblX, static_cast<float>(lm.yButtons), lblW, static_cast<float>(lm.btnH)),
+                        &sfVCenter, &textMutedBr);
+
+                    return lblX + lblW + static_cast<float>(M::SPACE_12) * s;
+                };
+
+                float nextX = drawKeycapHint(static_cast<float>(lm.marginX), L"Enter", L"сохранить");
+                if (nextX + 84.0f * s <= static_cast<float>(cancelX - static_cast<int>(static_cast<float>(M::SPACE_12) * s))) {
+                    drawKeycapHint(nextX, L"Esc", L"отмена");
+                }
             }
         }
 
@@ -1853,7 +1813,7 @@ LRESULT AddProfileDialog::handle_message(HWND hWnd, UINT uMsg, WPARAM wParam, LP
 
     case WM_CTLCOLORSTATIC: {
         HDC hdcStatic = reinterpret_cast<HDC>(wParam);
-        auto pal = quickdns::GetPalette(m_isDarkMode);
+        auto pal = quickdns::GetPalette(m_isDarkMode, m_uiStyle);
         SetTextColor(hdcStatic, pal.textPrimary);
         SetBkMode(hdcStatic, TRANSPARENT);
         return reinterpret_cast<INT_PTR>(m_hbrBg);
@@ -1861,10 +1821,10 @@ LRESULT AddProfileDialog::handle_message(HWND hWnd, UINT uMsg, WPARAM wParam, LP
 
     case WM_CTLCOLOREDIT: {
         HDC hdcEdit = reinterpret_cast<HDC>(wParam);
-        auto pal = quickdns::GetPalette(m_isDarkMode);
+        auto pal = quickdns::GetPalette(m_isDarkMode, m_uiStyle);
         SetBkMode(hdcEdit, OPAQUE);
         SetTextColor(hdcEdit, pal.textPrimary);
-        SetBkColor(hdcEdit, pal.bg);
+        SetBkColor(hdcEdit, pal.surfaceRaised);
         return reinterpret_cast<INT_PTR>(m_hbrInput);
     }
 

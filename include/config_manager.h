@@ -76,6 +76,20 @@ public:
     void set_theme_mode(const std::string& theme);
 
     /**
+     * @brief Gets the UI visual style ("graphite" or "liquid_glass"). Defaults to "graphite".
+     */
+    std::string get_ui_style() const;
+
+    /**
+     * @brief Sets the UI visual style ("graphite" or "liquid_glass").
+     * Unknown values safely fall back to "graphite".
+     */
+    void set_ui_style(const std::string& style);
+
+    bool notifications_enabled() const;
+    void set_notifications_enabled(bool enabled);
+
+    /**
      * @brief Adds a new custom DNS profile to in-memory state (call save_to_file() to persist to disk).
      * Cannot add if ID is empty or already exists.
      * @param profile The profile to add.
@@ -126,6 +140,8 @@ private:
     std::filesystem::path m_config_path;
     std::string m_active_profile_id = "dhcp";
     std::string m_theme_mode = "dark";
+    std::string m_ui_style = "graphite";
+    bool m_notifications_enabled = true;
     std::vector<DnsProfile> m_profiles;
     mutable std::mutex m_mutex;
     mutable std::mutex m_save_mutex;
