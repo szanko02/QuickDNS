@@ -3,14 +3,19 @@
 
 // Application Icon (First icon becomes the main Windows Explorer executable icon)
 IDI_APP_ICON ICON "app_icon.ico"
+IDI_APP_GLASS ICON "app_icon_glass.ico"
+
+// Full ICO streams for the per-user Explorer icon (including every DPI size).
+IDR_SHORTCUT_DARK RCDATA "app_icon.ico"
+IDR_SHORTCUT_LIGHT RCDATA "app_icon_glass.ico"
 
 // Manifest
 1 24 "app.manifest"
 
 // Version Information
 VS_VERSION_INFO VERSIONINFO
-FILEVERSION     2,4,0,0
-PRODUCTVERSION  2,4,0,0
+FILEVERSION     2,4,1,0
+PRODUCTVERSION  2,4,1,0
 FILEFLAGSMASK   0x3fL
 #ifdef _DEBUG
 FILEFLAGS       0x1L
@@ -27,12 +32,12 @@ BEGIN
         BEGIN
             VALUE "CompanyName",      "QuickDNS Open Source Project"
             VALUE "FileDescription",  "QuickDNS - Fast DNS Switcher for Windows"
-            VALUE "FileVersion",      "2.4.0"
+            VALUE "FileVersion",      "2.4.1"
             VALUE "InternalName",     "QuickDNS"
             VALUE "LegalCopyright",   "MIT License"
             VALUE "OriginalFilename", "QuickDNS.exe"
             VALUE "ProductName",      "QuickDNS"
-            VALUE "ProductVersion",   "2.4.0"
+            VALUE "ProductVersion",   "2.4.1"
         END
     END
     BLOCK "VarFileInfo"

@@ -108,6 +108,25 @@ int main() {
     {
         const auto path = tempDir / L"notifications.json";
         ConfigManager initial(path);
+        TEST_CHECK(initial.get_icon_mode() == "dark", "Default icon is dark");
+        for (auto mode : {"dark", "light"}) {
+            initial.set_icon_mode(mode);
+            TEST_CHECK(initial.save_to_file() && ConfigManager(path).get_icon_mode() == mode,
+                       "Icon selection survives restart");
+        }
+        nlohmann::json legacy;
+        std::ifstream(path) >> legacy;
+        legacy["icon_mode"] = "auto";
+        legacy["theme"] = "light";
+        std::ofstream(path) << legacy;
+        ConfigManager migrated(path);
+        TEST_CHECK(migrated.get_icon_mode() == "light", "Keep current icon when retiring auto mode");
+        migrated.set_theme_mode("dark");
+        migrated.set_ui_style("liquid_glass");
+        TEST_CHECK(migrated.save_to_file() && ConfigManager(path).get_icon_mode() == "light",
+                   "Changing theme and style leaves the icon untouched");
+        initial.set_icon_mode("invalid");
+        TEST_CHECK(initial.get_icon_mode() == "dark", "Invalid icon preference defaults to dark");
         TEST_CHECK(initial.notifications_enabled(), "Notifications enabled by default");
         initial.set_notifications_enabled(false);
         TEST_CHECK(!initial.notifications_enabled() && initial.save_to_file(), "Mute notifications immediately and save");

@@ -1,4 +1,5 @@
 #include "ui_main.h"
+#include "app_icon.h"
 #include "dialog_add_profile.h"
 #include "dialog_benchmark.h"
 #include "dialog_smartdns.h"
@@ -592,6 +593,7 @@ bool MainWindow::initialize(HINSTANCE hInstance, int nCmdShow) {
     setup_fonts();
     create_controls();
     reposition_controls();
+    refresh_icons();
     setup_tray_icon();
 
     // Enable inter-process single-instance communication
@@ -761,6 +763,7 @@ LRESULT MainWindow::handle_message(HWND hWnd, UINT uMsg, WPARAM wParam, LPARAM l
         UINT newDpi = HIWORD(wParam);
         if (newDpi > 0 && newDpi != m_dpi) {
             m_dpi = newDpi;
+            quickdns::set_window_icons(m_hWnd, m_hInstance, dark_icon(), m_dpi);
             setup_fonts();
         }
         const auto* pSuggested = reinterpret_cast<const RECT*>(lParam);
@@ -973,6 +976,14 @@ LRESULT MainWindow::handle_message(HWND hWnd, UINT uMsg, WPARAM wParam, LPARAM l
         }
         if (wmId == IDC_BTN_WIN_NETWORK) {
             open_windows_network_settings();
+            return 0;
+        }
+        if (wmId == IDC_BTN_ICON_TOGGLE || wmId == IDM_TRAY_ICON_DARK || wmId == IDM_TRAY_ICON_LIGHT) {
+            const bool dark = wmId == IDC_BTN_ICON_TOGGLE ? !dark_icon() : wmId == IDM_TRAY_ICON_DARK;
+            m_configManager->set_icon_mode(dark ? "dark" : "light");
+            refresh_icons();
+            if (!m_configManager->save_to_file())
+                MessageBoxW(get_modal_parent(), L"Не удалось сохранить выбор значка.", L"QuickDNS", MB_ICONWARNING);
             return 0;
         }
         if (wmId == IDC_BTN_NOTIFICATIONS || wmId == IDM_TRAY_NOTIFICATIONS) {
@@ -1201,7 +1212,8 @@ LRESULT MainWindow::handle_message(HWND hWnd, UINT uMsg, WPARAM wParam, LPARAM l
         auto* pDis = reinterpret_cast<DRAWITEMSTRUCT*>(lParam);
         if (pDis) {
             if (pDis->CtlType == ODT_BUTTON) {
-                if (pDis->CtlID == IDC_BTN_THEME_TOGGLE || pDis->CtlID == IDC_BTN_NOTIFICATIONS) {
+                if (pDis->CtlID == IDC_BTN_THEME_TOGGLE || pDis->CtlID == IDC_BTN_NOTIFICATIONS ||
+                    pDis->CtlID == IDC_BTN_ICON_TOGGLE) {
                     draw_header_icon_button(pDis);
                 } else if (pDis->CtlID == IDC_BTN_STYLE_TOGGLE) {
                     draw_style_toggle_button(pDis);
@@ -1601,6 +1613,23 @@ void MainWindow::refresh_appearance() {
     }
 }
 
+bool MainWindow::dark_icon() const {
+    return m_configManager->get_icon_mode() == "dark";
+}
+
+void MainWindow::refresh_icons() {
+    quickdns::set_window_icons(m_hWnd, m_hInstance, dark_icon(), m_dpi);
+    if (m_trayIconAdded) {
+        auto updated = m_nid;
+        updated.uFlags = NIF_ICON;
+        updated.hIcon = app_icon(m_hInstance, dark_icon(), m_dpi, 16);
+        if (updated.hIcon && Shell_NotifyIconW(NIM_MODIFY, &updated))
+            m_nid.hIcon = updated.hIcon;
+    }
+    update_header_button(m_hBtnIconToggle, dark_icon() ? L"Сменить значок на светлый" : L"Сменить значок на тёмный", false);
+    sync_shortcut_icons(dark_icon());
+}
+
 void MainWindow::apply_theme(bool isDark) {
     m_isDarkMode = isDark;
     refresh_appearance();
@@ -1703,7 +1732,7 @@ void MainWindow::setup_fonts() {
 
 void MainWindow::create_controls() {
     // 1. Header Row (context title + compact utility controls)
-    m_hTitleLabel = CreateWindowExW(0, L"STATIC", L"Текущее подключение",
+    m_hTitleLabel = CreateWindowExW(0, L"STATIC", L"Подключение",
         WS_CHILD | WS_VISIBLE | SS_LEFT | SS_ENDELLIPSIS,
         0, 0, 0, 0, m_hWnd, nullptr, m_hInstance, nullptr);
 
@@ -1715,6 +1744,10 @@ void MainWindow::create_controls() {
         (m_uiStyle == UiStyle::LiquidGlass) ? L"Стекло" : L"Графит",
         WS_CHILD | WS_VISIBLE | WS_TABSTOP | BS_OWNERDRAW,
         0, 0, 0, 0, m_hWnd, CtrlId(IDC_BTN_STYLE_TOGGLE), m_hInstance, nullptr);
+
+    m_hBtnIconToggle = CreateWindowExW(0, WC_BUTTONW, L"",
+        WS_CHILD | WS_VISIBLE | WS_TABSTOP | BS_OWNERDRAW,
+        0, 0, 0, 0, m_hWnd, CtrlId(IDC_BTN_ICON_TOGGLE), m_hInstance, nullptr);
 
     m_hBtnNotifications = CreateWindowExW(0, WC_BUTTONW, L"",
         WS_CHILD | WS_VISIBLE | WS_TABSTOP | BS_OWNERDRAW,
@@ -1740,6 +1773,7 @@ void MainWindow::create_controls() {
     ti.lpszText = const_cast<LPWSTR>(tip.c_str());
     SendMessageW(m_hToolTip, TTM_ADDTOOLW, 0, reinterpret_cast<LPARAM>(&ti));
 
+    update_header_button(m_hBtnIconToggle, dark_icon() ? L"Сменить значок на светлый" : L"Сменить значок на тёмный", true);
     update_notification_button(true);
 
     TOOLINFOW tiStyle{};
@@ -1888,6 +1922,7 @@ void MainWindow::create_controls() {
     attach_button_effects(m_hBtnDeleteProfile, 7);
     attach_button_effects(m_hBtnCopyIp, 8);
     attach_button_effects(m_hBtnCopyDoh, 9);
+    attach_button_effects(m_hBtnIconToggle, 20);
     attach_button_effects(m_hBtnNotifications, 19);
     attach_button_effects(m_hBtnThemeToggle, 10);
     attach_button_effects(m_hBtnStyleToggle, 18);
@@ -1937,7 +1972,10 @@ void MainWindow::reposition_controls() {
     const int updateBtnW = dpi_scale(narrowHeader ? 96 : 112);
     const int themeX = marginX + contentWidth - themeBtnW;
     const int bellX = themeX - headerGap - compactH;
-    const int styleX = bellX - headerGap - styleBtnW;
+    const int iconX = bellX - headerGap - compactH;
+    const int styleX = iconX - headerGap - styleBtnW;
+    if (m_hBtnIconToggle)
+        SetWindowPos(m_hBtnIconToggle, nullptr, iconX, y, compactH, compactH, SWP_NOZORDER);
     const int updateX = styleX - headerGap - updateBtnW;
     if (m_hBtnNotifications) {
         SetWindowPos(m_hBtnNotifications, nullptr, bellX, y, compactH, compactH, SWP_NOZORDER);
@@ -2193,7 +2231,14 @@ void MainWindow::draw_header_icon_button(DRAWITEMSTRUCT* pDis) {
         const float cx = static_cast<float>(w) * 0.5f;
         const float cy = static_cast<float>(h) * 0.5f;
 
-        if (pDis->CtlID == IDC_BTN_NOTIFICATIONS) {
+        if (pDis->CtlID == IDC_BTN_ICON_TOGGLE) {
+            const int size = dpi_scale(24);
+            if (auto icon = app_icon(m_hInstance, dark_icon(), m_dpi, 24)) {
+                HDC target = g.GetHDC();
+                DrawIconEx(target, (w - size) / 2, (h - size) / 2, icon, size, size, 0, nullptr, DI_NORMAL);
+                g.ReleaseHDC(target);
+            }
+        } else if (pDis->CtlID == IDC_BTN_NOTIFICATIONS) {
             g.TranslateTransform(cx, cy);
             g.ScaleTransform(dpiScale, dpiScale);
             iconPen.SetWidth(UiMetrics::ICON_STROKE);
@@ -2907,7 +2952,7 @@ void MainWindow::setup_tray_icon() {
     m_nid.uID = 1;
     m_nid.uFlags = NIF_MESSAGE | NIF_ICON | NIF_TIP;
     m_nid.uCallbackMessage = WM_APP_TRAYMSG;
-    m_nid.hIcon = LoadIconW(m_hInstance, MAKEINTRESOURCEW(IDI_APP_ICON));
+    m_nid.hIcon = app_icon(m_hInstance, dark_icon(), m_dpi, 16);
     if (!m_nid.hIcon) m_nid.hIcon = LoadIconW(nullptr, IDI_APPLICATION);
     std::wstring trayTip = L"QuickDNS v" + std::wstring(quickdns::APP_VERSION_W) + L" — Быстрая смена DNS";
     wcsncpy_s(m_nid.szTip, trayTip.c_str(), _TRUNCATE);
@@ -2926,14 +2971,19 @@ void MainWindow::update_notification_button(bool initial) {
     if (!m_hBtnNotifications) return;
     const wchar_t* action = m_configManager->notifications_enabled()
         ? L"Выключить уведомления" : L"Включить уведомления";
-    SetWindowTextW(m_hBtnNotifications, action);
-    InvalidateRect(m_hBtnNotifications, nullptr, FALSE);
+    update_header_button(m_hBtnNotifications, action, initial);
+}
+
+void MainWindow::update_header_button(HWND button, const wchar_t* action, bool initial) {
+    if (!button) return;
+    SetWindowTextW(button, action);
+    InvalidateRect(button, nullptr, FALSE);
     if (!m_hToolTip) return;
     TOOLINFOW ti{};
     ti.cbSize = sizeof(ti);
     ti.uFlags = TTF_SUBCLASS | TTF_IDISHWND;
     ti.hwnd = m_hWnd;
-    ti.uId = reinterpret_cast<UINT_PTR>(m_hBtnNotifications);
+    ti.uId = reinterpret_cast<UINT_PTR>(button);
     ti.lpszText = const_cast<LPWSTR>(action);
     SendMessageW(m_hToolTip, initial ? TTM_ADDTOOLW : TTM_UPDATETIPTEXTW, 0, reinterpret_cast<LPARAM>(&ti));
 }
@@ -4331,6 +4381,14 @@ void MainWindow::show_tray_context_menu() {
     InsertMenuW(hMenu, static_cast<UINT>(-1),
                 MF_BYPOSITION | MF_STRING | (m_configManager->notifications_enabled() ? MF_CHECKED : MF_UNCHECKED),
                 IDM_TRAY_NOTIFICATIONS, L"Показывать уведомления");
+    if (HMENU icons = CreatePopupMenu()) {
+        AppendMenuW(icons, MF_STRING, IDM_TRAY_ICON_DARK, L"Тёмный");
+        AppendMenuW(icons, MF_STRING, IDM_TRAY_ICON_LIGHT, L"Светлый");
+        CheckMenuRadioItem(icons, IDM_TRAY_ICON_DARK, IDM_TRAY_ICON_LIGHT,
+                           dark_icon() ? IDM_TRAY_ICON_DARK : IDM_TRAY_ICON_LIGHT, MF_BYCOMMAND);
+        if (!AppendMenuW(hMenu, MF_POPUP, reinterpret_cast<UINT_PTR>(icons), L"Значок"))
+            DestroyMenu(icons);
+    }
     InsertMenuW(hMenu, static_cast<UINT>(-1), MF_BYPOSITION | MF_SEPARATOR, 0, nullptr);
 
     // List presets

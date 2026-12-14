@@ -436,6 +436,16 @@ void ConfigManager::set_theme_mode(const std::string& theme) {
     m_theme_mode = (theme == "light") ? "light" : "dark";
 }
 
+std::string ConfigManager::get_icon_mode() const {
+    std::lock_guard<std::mutex> lock(m_mutex);
+    return m_icon_mode;
+}
+
+void ConfigManager::set_icon_mode(const std::string& mode) {
+    std::lock_guard<std::mutex> lock(m_mutex);
+    m_icon_mode = mode == "light" ? "light" : "dark";
+}
+
 bool ConfigManager::notifications_enabled() const {
     std::lock_guard<std::mutex> lock(m_mutex);
     return m_notifications_enabled;
@@ -856,6 +866,7 @@ bool ConfigManager::save_to_file() {
     std::string active_id;
     std::string theme;
     std::string ui_style;
+    std::string icon_mode;
     bool notifications;
     std::vector<DnsProfile> profiles_copy;
     std::filesystem::path path;
@@ -865,6 +876,7 @@ bool ConfigManager::save_to_file() {
         active_id = m_active_profile_id;
         theme = m_theme_mode;
         ui_style = m_ui_style;
+        icon_mode = m_icon_mode;
         notifications = m_notifications_enabled;
         profiles_copy = m_profiles;
         path = m_config_path;
@@ -880,6 +892,7 @@ bool ConfigManager::save_to_file() {
         root["active_profile_id"] = active_id;
         root["theme"] = theme;
         root["ui_style"] = ui_style;
+        root["icon_mode"] = icon_mode;
         root["notifications_enabled"] = notifications;
         root["profiles"] = json::array();
         for (const auto& p : profiles_copy) {
@@ -969,6 +982,7 @@ bool ConfigManager::load_from_file() {
             m_active_profile_id = "dhcp";
             m_theme_mode = "dark";
             m_ui_style = "graphite";
+            m_icon_mode = "dark";
             m_notifications_enabled = true;
         }
     };
@@ -1118,6 +1132,15 @@ bool ConfigManager::load_from_file() {
             migrated = true;
         }
 
+        std::string icon_mode = "dark";
+        if (auto it = root.find("icon_mode"); it != root.end()) {
+            if (*it == "light" || *it == "dark") icon_mode = it->get<std::string>();
+            else {
+                // Freeze the previous automatic choice once, before the next theme change.
+                if (*it == "auto") icon_mode = theme;
+                migrated = true;
+            }
+        }
         bool notifications = true;
         if (auto it = root.find("notifications_enabled"); it != root.end()) {
             if (it->is_boolean()) notifications = it->get<bool>();
@@ -1303,6 +1326,7 @@ bool ConfigManager::load_from_file() {
             m_active_profile_id = std::move(active_id);
             m_theme_mode = std::move(theme);
             m_ui_style = std::move(ui_style);
+            m_icon_mode = icon_mode;
             m_notifications_enabled = notifications;
         }
 

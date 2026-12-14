@@ -1,5 +1,5 @@
 cmake_minimum_required(VERSION 3.20)
-project(QuickDNS VERSION 2.4.0 LANGUAGES CXX RC)
+project(QuickDNS VERSION 2.4.1 LANGUAGES CXX RC)
 
 set(CMAKE_CXX_STANDARD 20)
 set(CMAKE_CXX_STANDARD_REQUIRED ON)
@@ -72,6 +72,7 @@ target_link_libraries(quickdns_core PUBLIC ${CORE_WIN32_LIBS})
 set(APP_SOURCES
     src/main.cpp
     src/ui_main.cpp
+    src/shortcut_icons.cpp
     src/dialog_add_profile.cpp
     src/dialog_benchmark.cpp
     src/dialog_smartdns.cpp

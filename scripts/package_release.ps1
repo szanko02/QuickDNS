@@ -1,5 +1,5 @@
-# Packages QuickDNS Portable ZIP archive (e.g. dist/QuickDNS-v2.4.0-Portable.zip).
-# Auto-detects version from CMakeLists.txt (2.4.0) unless -Version is explicitly passed.
+# Packages QuickDNS Portable ZIP archive (e.g. dist/QuickDNS-v2.4.1-Portable.zip).
+# Auto-detects version from CMakeLists.txt (2.4.1) unless -Version is explicitly passed.
 [CmdletBinding()]
 param(
     [string]$Version,
@@ -85,7 +85,10 @@ Copy-Item -LiteralPath $readmeTxt -Destination (Join-Path $distDir 'README.txt')
 
 $readmeMd = Join-Path $rootDir 'README.md'
 if (Test-Path -LiteralPath $readmeMd -PathType Leaf) {
-    Copy-Item -LiteralPath $readmeMd -Destination (Join-Path $distDir 'README.md') -Force
+    # Keep the portable guide linked to the matching release without shipping repository screenshots.
+    $guide = Get-Content -LiteralPath $readmeMd -Raw -Encoding UTF8
+    $guide = $guide -replace '((?:src(?:set)?|href)="|\]\()((?:docs/screenshots|res)/[^")]+\.png)', ('$1https://raw.githubusercontent.com/szanko02/QuickDNS/v' + $Version + '/$2')
+    [IO.File]::WriteAllText((Join-Path $distDir 'README.md'), $guide, [Text.UTF8Encoding]::new($false))
 }
 
 $licensePath = Join-Path $rootDir 'LICENSE'

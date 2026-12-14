@@ -15,7 +15,7 @@ function Convert-ToIco {
         throw "Source icon image not found: '$SrcPath'"
     }
 
-    $sizes = @(256, 128, 64, 48, 32, 16)
+    $sizes = @(16, 20, 24, 28, 32, 40, 48, 56, 64, 80, 96, 128, 256)
     $pngList = New-Object System.Collections.ArrayList
 
     $srcImg = [System.Drawing.Image]::FromFile($SrcPath)
@@ -109,4 +109,5 @@ if (-not (Test-Path -LiteralPath $diagIcon -PathType Leaf)) {
 }
 
 Convert-ToIco -SrcPath $appIcon -DestIcoPath (Join-Path $rootDir 'res\app_icon.ico')
+Convert-ToIco -SrcPath (Join-Path $rootDir 'res\app_logo_glass.png') -DestIcoPath (Join-Path $rootDir 'res\app_icon_glass.ico')
 Convert-ToIco -SrcPath $diagIcon -DestIcoPath (Join-Path $rootDir 'res\diag_icon.ico')

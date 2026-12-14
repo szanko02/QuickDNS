@@ -101,9 +101,12 @@ private:
     void reposition_controls();
     void apply_modern_theme();
     void setup_fonts();
+    bool dark_icon() const;
+    void refresh_icons();
     void setup_tray_icon();
     void remove_tray_icon();
     void toggle_notifications();
+    void update_header_button(HWND button, const wchar_t* action, bool initial);
     void update_notification_button(bool initial);
     void show_tray_notification(const std::wstring& title, const std::wstring& message);
     HWND get_modal_parent() const;
@@ -197,6 +200,7 @@ private:
     HWND m_hComboAdapter = nullptr;
     HWND m_hComboProfile = nullptr;
     HWND m_hBtnThemeToggle = nullptr;
+    HWND m_hBtnIconToggle = nullptr;
     HWND m_hBtnNotifications = nullptr;
     HWND m_hBtnStyleToggle = nullptr;
     HWND m_hToolTip = nullptr;

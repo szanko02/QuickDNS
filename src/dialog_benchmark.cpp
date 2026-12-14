@@ -1,6 +1,7 @@
 #include "dialog_benchmark.h"
 #include "encoding_utils.h"
 #include "resource.h"
+#include "app_icon.h"
 #include "ui_palette.h"
 #include <dwmapi.h>
 #include <windowsx.h>
@@ -557,6 +558,7 @@ bool BenchmarkDialog::create_dialog_window() {
     if (!m_hWnd) {
         return false;
     }
+    quickdns::inherit_window_icons(m_hWnd, m_hParent);
 
     UINT actualDpi = query_window_dpi(m_hWnd);
     if (actualDpi != m_dpi) {
@@ -1819,6 +1821,7 @@ LRESULT BenchmarkDialog::handle_message(HWND hWnd, UINT uMsg, WPARAM wParam, LPA
 
     case WM_DPICHANGED: {
         m_dpi = HIWORD(wParam);
+        quickdns::inherit_window_icons(m_hWnd, m_hParent);
         setup_fonts();
         apply_fonts_to_controls();
         const auto* pSuggested = reinterpret_cast<const RECT*>(lParam);

@@ -86,6 +86,8 @@ public:
      */
     void set_ui_style(const std::string& style);
 
+    std::string get_icon_mode() const;
+    void set_icon_mode(const std::string& mode);
     bool notifications_enabled() const;
     void set_notifications_enabled(bool enabled);
 
@@ -141,6 +143,7 @@ private:
     std::string m_active_profile_id = "dhcp";
     std::string m_theme_mode = "dark";
     std::string m_ui_style = "graphite";
+    std::string m_icon_mode = "dark";
     bool m_notifications_enabled = true;
     std::vector<DnsProfile> m_profiles;
     mutable std::mutex m_mutex;

@@ -1,6 +1,9 @@
 #pragma once
 
 #define IDI_APP_ICON                101
+#define IDI_APP_GLASS               102
+#define IDR_SHORTCUT_DARK           103
+#define IDR_SHORTCUT_LIGHT          104
 #define IDR_MANIFEST                1
 
 // Controls in Main Window
@@ -29,6 +32,7 @@
 #define IDC_BTN_WIN_NETWORK         1028
 #define IDC_BTN_AI_CHECK            1029
 #define IDC_BTN_NOTIFICATIONS       1031
+#define IDC_BTN_ICON_TOGGLE         1032
 
 // Add Profile Dialog Controls
 #define IDC_EDIT_NAME               1101
@@ -62,6 +66,8 @@
 #define IDM_TRAY_VERIFY_SMARTDNS    2005
 #define IDM_TRAY_CHECK_UPDATE       2006
 #define IDM_TRAY_NOTIFICATIONS      2007
+#define IDM_TRAY_ICON_DARK          2009
+#define IDM_TRAY_ICON_LIGHT         2010
 #define IDM_TRAY_PRESET_FIRST       2100
 #define IDM_TRAY_PRESET_LAST        2199
 

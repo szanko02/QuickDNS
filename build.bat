@@ -138,6 +138,9 @@ if %ERRORLEVEL% neq 0 ( echo [ERROR] SmartDNS Dialog compilation failed. & exit 
 "!CXX!" %COMMON_CFLAGS% %COMMON_INCLUDES% -c src\dialog_ai_check.cpp -o build\dialog_ai_check.o
 if %ERRORLEVEL% neq 0 ( echo [ERROR] AI Check Dialog compilation failed. & exit /b 1 )
 
+"!CXX!" %COMMON_CFLAGS% %COMMON_INCLUDES% -c src\shortcut_icons.cpp -o build\shortcut_icons.o
+if %ERRORLEVEL% neq 0 ( echo [ERROR] Shortcut icon compilation failed. & exit /b 1 )
+
 "!CXX!" %COMMON_CFLAGS% %COMMON_INCLUDES% -c src\ui_main.cpp -o build\ui_main.o
 if %ERRORLEVEL% neq 0 ( echo [ERROR] UI compilation failed. & exit /b 1 )
 
@@ -145,7 +148,7 @@ if %ERRORLEVEL% neq 0 ( echo [ERROR] UI compilation failed. & exit /b 1 )
 if %ERRORLEVEL% neq 0 ( echo [ERROR] Main compilation failed. & exit /b 1 )
 
 echo [5/6] Linking QuickDNS.exe with embedded App Icon...
-"!CXX!" %COMMON_CFLAGS% -mwindows -municode %COMMON_LFLAGS% -o build\QuickDNS.exe build\main.o build\ui_main.o build\dialog_add_profile.o build\dialog_benchmark.o build\dialog_smartdns.o build\dialog_ai_check.o %CORE_OBJS% build\resource.o %GUI_LIBS% %CORE_LIBS%
+"!CXX!" %COMMON_CFLAGS% -mwindows -municode %COMMON_LFLAGS% -o build\QuickDNS.exe build\main.o build\ui_main.o build\shortcut_icons.o build\dialog_add_profile.o build\dialog_benchmark.o build\dialog_smartdns.o build\dialog_ai_check.o %CORE_OBJS% build\resource.o %GUI_LIBS% %CORE_LIBS%
 if %ERRORLEVEL% neq 0 ( echo [ERROR] Linking QuickDNS.exe failed. & exit /b 1 )
 if exist "%~dp0QuickDNS.exe.old" del /F /Q "%~dp0QuickDNS.exe.old" 2>nul
 move /Y "%~dp0QuickDNS.exe" "%~dp0QuickDNS.exe.old" >nul 2>&1

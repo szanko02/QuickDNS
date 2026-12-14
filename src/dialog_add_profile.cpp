@@ -3,6 +3,7 @@
 #include "encoding_utils.h"
 #include "ui_palette.h"
 #include "resource.h"
+#include "app_icon.h"
 #include <dwmapi.h>
 #include <windowsx.h>
 #include <commctrl.h>
@@ -889,17 +890,12 @@ bool AddProfileDialog::create_dialog_window() {
     if (!m_hWnd) {
         return false;
     }
+    quickdns::inherit_window_icons(m_hWnd, m_hParent);
 
     UINT actualDpi = query_window_dpi(m_hWnd);
     if (actualDpi != m_dpi) {
         m_dpi = actualDpi;
         setup_fonts(static_cast<float>(m_dpi) / 96.0f);
-    }
-
-    HICON hIcon = LoadIconW(m_hInstance, MAKEINTRESOURCEW(IDI_APP_ICON));
-    if (hIcon) {
-        SendMessageW(m_hWnd, WM_SETICON, ICON_BIG, reinterpret_cast<LPARAM>(hIcon));
-        SendMessageW(m_hWnd, WM_SETICON, ICON_SMALL, reinterpret_cast<LPARAM>(hIcon));
     }
 
     apply_theme();
@@ -1433,6 +1429,7 @@ LRESULT AddProfileDialog::handle_message(HWND hWnd, UINT uMsg, WPARAM wParam, LP
 
     case WM_DPICHANGED: {
         m_dpi = HIWORD(wParam);
+        quickdns::inherit_window_icons(m_hWnd, m_hParent);
         const auto* pSuggested = reinterpret_cast<const RECT*>(lParam);
         if (pSuggested) {
             RECT rcWork = get_monitor_work_area(hWnd);
