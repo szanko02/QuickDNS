@@ -7,7 +7,7 @@
 
 QuickDNS меняет DNS для выбранного подключения в Windows 10 и 11 (x64). Можно сравнить задержку серверов, проверить доступ к сайтам и применить подходящий профиль. Установка не нужна.
 
-**[Скачать QuickDNS.exe](https://github.com/szanko02/QuickDNS/releases/download/v2.4.1/QuickDNS.exe)** · [Архив ZIP](https://github.com/szanko02/QuickDNS/releases/download/v2.4.1/QuickDNS-v2.4.1-Portable.zip) · [Что изменилось в 2.4.1](https://github.com/szanko02/QuickDNS/releases/tag/v2.4.1)
+**[Скачать QuickDNS.exe](https://github.com/szanko02/QuickDNS/releases/download/v2.4.2/QuickDNS.exe)** · [Архив ZIP](https://github.com/szanko02/QuickDNS/releases/download/v2.4.2/QuickDNS-v2.4.2-Portable.zip) · [Что изменилось в 2.4.2](https://github.com/szanko02/QuickDNS/releases/tag/v2.4.2)
 
 <p>
   <a href="docs/screenshots/graphite.png"><img src="docs/screenshots/graphite.png" width="48%" alt="Главное окно QuickDNS в тёмной теме, стиль «Графит»"></a>
@@ -31,10 +31,10 @@ QuickDNS меняет DNS для выбранного подключения в 
 Среди [встроенных профилей](https://github.com/szanko02/QuickDNS/blob/main/res/default_profiles.json) есть Cloudflare, Google, Quad9, AdGuard и «Без межаў». Выбирайте оператора, которому доверяете. Он видит доменные имена в запросах к его DNS-серверам.
 
 - **«Тест задержки»** измеряет, как быстро серверы отвечают на DNS-запросы. Выберите интересующий сайт и запустите тест стабильности, чтобы сравнить несколько замеров.
-- **«Каталог SmartDNS»** помогает найти провайдера по названию сервиса. Кнопка **«Проверить IP и DoH»** проверяет адреса серверов и DNS over HTTPS. Если у профиля несколько адресов, выбрать их можно через **«Пул IP»**.
+- **«Каталог SmartDNS»** помогает найти провайдера по названию сервиса. Кнопка **«Проверить IP и DoH»** проверяет адреса серверов и DNS over HTTPS. Если у профиля несколько адресов, выбрать их можно через **«Пул IP»**; встроенные профили там же можно вернуть к заводским IP пунктом **«По умолчанию»**.
 - **«Доступность сервисов ИИ»** проверяет подключение к ChatGPT, Claude, Gemini и Copilot через разные профили без изменения DNS в Windows.
 
-> В Windows 10 при выборе «DNS-AI (DoH)» для сетевого адаптера сайты могут перестать открываться. QuickDNS предупредит об этом и предложит настроить защищённый DNS в браузере.
+> В Windows 10 при выборе профилей с пометкой «(DoH)» для сетевого адаптера сайты могут перестать открываться. QuickDNS предупредит об этом и предложит настроить защищённый DNS в браузере.
 
 ### Как читать результаты проверки сайтов ИИ
 

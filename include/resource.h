@@ -76,6 +76,7 @@
 #define IDM_POOL_SECONDARY_BASE     4150
 #define IDM_POOL_SECONDARY_NONE     4200
 #define IDM_POOL_AUTO_PING          4201
+#define IDM_POOL_RESET_DEFAULT      4202
 
 // AI Check Dialog Controls
 #define IDC_LIST_AI_CHECK           5001

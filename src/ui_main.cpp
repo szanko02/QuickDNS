@@ -3609,25 +3609,42 @@ void MainWindow::apply_selected_dns() {
         return;
     }
 
-    if (m_profiles[m_selectedProfileIndex].id == "dns_ai" && is_windows_build_below_22000()) {
-        ModalDepthGuard modalGuard(this);
-        const wchar_t* warnText =
-            L"Сервис DNS-AI (dns-ai.ru) полностью отключает незашифрованный DNS на порту 53 "
-            L"и работает только через защищенный протокол DoH (DNS-over-HTTPS).\n\n"
-            L"В Windows 10 нет встроенной системной поддержки DoH (она доступна только начиная с Windows 11). "
-            L"Применение DNS-AI на уровне сетевого адаптера в Windows 10 приведет к потере разрешения имен сайтов в системе.\n\n"
-            L"На Windows 10 рекомендуется отменить установку в систему и прописать DoH вручную внутри браузера "
-            L"(Chrome, Edge или Firefox -> Безопасный DNS):\n"
-            L"https://dns.dns-ai.ru/dns-query\n\n"
-            L"Все равно применить профиль DNS-AI к сетевому адаптеру?";
-        UINT mbFlags = MB_YESNO | MB_ICONWARNING | MB_DEFBUTTON2 | (m_inTray ? MB_SETFOREGROUND : 0);
-        int choice = MessageBoxW(get_modal_parent(), warnText, L"Предупреждение для Windows 10", mbFlags);
-        if (choice != IDYES || m_isDestroying.load() || m_isBusy.load() || m_isDownloadingUpdate.load()) {
-            return;
-        }
-        if (m_selectedAdapterIndex < 0 || m_selectedAdapterIndex >= static_cast<int>(m_adapters.size()) ||
-            m_selectedProfileIndex < 0 || m_selectedProfileIndex >= static_cast<int>(m_profiles.size())) {
-            return;
+    {
+        const DnsProfile& selectedProfile = m_profiles[m_selectedProfileIndex];
+        const bool isDohOnlyProfile =
+            selectedProfile.id == "dns_ai" ||
+            selectedProfile.id == "magicdns" ||
+            selectedProfile.id == "lunemi" ||
+            selectedProfile.id == "zapret" ||
+            (!selectedProfile.doh_template.empty() &&
+             selectedProfile.unblocked_summary.find("только DoH") != std::string::npos);
+
+        if (isDohOnlyProfile && is_windows_build_below_22000()) {
+            ModalDepthGuard modalGuard(this);
+            const std::wstring profileNameW = utf8_to_wide(selectedProfile.name);
+            const std::wstring dohUrlW = utf8_to_wide(selectedProfile.doh_template);
+            std::wstring warnText =
+                L"Профиль «" + profileNameW +
+                L"» не использует незашифрованный DNS на порту 53 "
+                L"и работает только через защищенный протокол DoH (DNS-over-HTTPS).\n\n"
+                L"В Windows 10 нет встроенной системной поддержки DoH (она доступна только начиная с Windows 11). "
+                L"Применение этого профиля на уровне сетевого адаптера в Windows 10 приведет к потере разрешения имен сайтов в системе.\n\n";
+            if (!dohUrlW.empty()) {
+                warnText +=
+                    L"На Windows 10 рекомендуется отменить установку в систему и прописать DoH вручную внутри браузера "
+                    L"(Chrome, Edge или Firefox -> Безопасный DNS):\n" +
+                    dohUrlW + L"\n\n";
+            }
+            warnText += L"Все равно применить профиль «" + profileNameW + L"» к сетевому адаптеру?";
+            UINT mbFlags = MB_YESNO | MB_ICONWARNING | MB_DEFBUTTON2 | (m_inTray ? MB_SETFOREGROUND : 0);
+            int choice = MessageBoxW(get_modal_parent(), warnText.c_str(), L"Предупреждение для Windows 10", mbFlags);
+            if (choice != IDYES || m_isDestroying.load() || m_isBusy.load() || m_isDownloadingUpdate.load()) {
+                return;
+            }
+            if (m_selectedAdapterIndex < 0 || m_selectedAdapterIndex >= static_cast<int>(m_adapters.size()) ||
+                m_selectedProfileIndex < 0 || m_selectedProfileIndex >= static_cast<int>(m_profiles.size())) {
+                return;
+            }
         }
     }
 
@@ -4284,8 +4301,21 @@ void MainWindow::show_ip_pool_picker() {
         AppendMenuW(hMenu, flags, IDM_POOL_PRIMARY_BASE + i, label.c_str());
     }
 
+    const auto defOpt = ConfigManager::get_default_preset_by_id(profile.id);
+
     AppendMenuW(hMenu, MF_SEPARATOR, 0, nullptr);
     AppendMenuW(hMenu, MF_STRING, IDM_POOL_AUTO_PING, L"Автоподбор лучшего IP по задержке");
+    if (defOpt && !defOpt->is_dhcp && !defOpt->primary_ipv4.empty()) {
+        std::wstring defLabel = L"По умолчанию (" + utf8_to_wide(defOpt->primary_ipv4);
+        if (!defOpt->secondary_ipv4.empty()) {
+            defLabel += L", " + utf8_to_wide(defOpt->secondary_ipv4);
+        }
+        defLabel += L")";
+        const bool isDefaultIps = (profile.primary_ipv4 == defOpt->primary_ipv4 &&
+                                   profile.secondary_ipv4 == defOpt->secondary_ipv4 &&
+                                   profile.ip_pool == defOpt->ip_pool);
+        AppendMenuW(hMenu, MF_STRING | (isDefaultIps ? MF_CHECKED : 0), IDM_POOL_RESET_DEFAULT, defLabel.c_str());
+    }
 
     POINT pt = {};
     RECT rcBtn = {};
@@ -4363,6 +4393,15 @@ void MainWindow::show_ip_pool_picker() {
                 delete pRes;
             }
         });
+    } else if (cmd == IDM_POOL_RESET_DEFAULT) {
+        if (m_configManager->reset_profile_ips_to_default(profile.id)) {
+            m_configManager->save_to_file();
+            m_profiles = m_configManager->get_all_profiles();
+            if (m_selectedProfileIndex >= 0 && m_selectedProfileIndex < static_cast<int>(m_profiles.size()) &&
+                m_profiles[m_selectedProfileIndex].id == profile.id) {
+                on_profile_selected();
+            }
+        }
     }
 }
 

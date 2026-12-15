@@ -775,23 +775,39 @@ std::vector<DnsIpCandidate> SmartDnsVerifier::discover_candidate_ips(
 
     // 2. Resolve hostname from doh_template ("resolved_host")
     std::string dohHost = extract_host_from_url(profile.doh_template);
-    if (!dohHost.empty() && !is_cancelled(cancel_flag)) {
+    if (!dohHost.empty() &&
+        profile.id != "webshift" &&
+        dohHost != "dns.webshiftvpn.ru" &&
+        !is_cancelled(cancel_flag)) {
         auto resolved = resolve_hostname_ips(dohHost, 1000, cancel_flag);
         for (const auto& ip : resolved) {
             add_candidate(ip, "resolved_host", false);
         }
     }
 
+    auto should_skip_website_discovery = [&](const std::string& host) {
+        if (host == "github.com") {
+            return true;
+        }
+        return profile.id == "geohide" ||
+               profile.id == "geohide_eu" ||
+               profile.id == "geohide_us" ||
+               profile.id == "webshift" ||
+               profile.id == "dns_ai" ||
+               profile.id == "magicdns" ||
+               profile.id == "lunemi" ||
+               profile.id == "zapret";
+    };
+
     // 3. Resolve hostname from website_url ("resolved_host")
     std::string webHost = extract_host_from_url(profile.website_url);
-    if (!webHost.empty() && webHost != dohHost && !is_cancelled(cancel_flag)) {
-        // Avoid resolving shared marketing domain geohide.ru into regional EU/US profiles,
-        // and exclude dns-ai.ru (web/SNI proxy 152.228.98.30, not a DNS resolver)
-        if (profile.id != "geohide_eu" && profile.id != "geohide_us" && profile.id != "dns_ai") {
-            auto resolved = resolve_hostname_ips(webHost, 1000, cancel_flag);
-            for (const auto& ip : resolved) {
-                add_candidate(ip, "resolved_host", false);
-            }
+    if (!webHost.empty() &&
+        webHost != dohHost &&
+        !is_cancelled(cancel_flag) &&
+        !should_skip_website_discovery(webHost)) {
+        auto resolved = resolve_hostname_ips(webHost, 1000, cancel_flag);
+        for (const auto& ip : resolved) {
+            add_candidate(ip, "resolved_host", false);
         }
     }
 
@@ -807,42 +823,41 @@ std::vector<DnsIpCandidate> SmartDnsVerifier::discover_candidate_ips(
         }
     };
 
-    if (profile.id.find("comss") != std::string::npos) {
-        add_resolved_host("dns.comss.one");
+    if (profile.id == "pereval" || profile.id.find("pereval") != std::string::npos) {
+        add_resolved_host("free.pereval.top");
+    } else if (profile.id == "wlrus" || profile.id.find("wlrus") != std::string::npos) {
+        add_resolved_host("dns.wlrus.cfd");
+    } else if (profile.id == "webshift" || profile.id.find("webshift") != std::string::npos) {
+        add_resolved_host("d.webshiftvpn.ru");
     } else if (profile.id == "geohide_eu") {
         add_resolved_host("eu.geohide.ru");
     } else if (profile.id == "geohide_us") {
         add_resolved_host("us.geohide.ru");
     } else if (profile.id == "geohide" || profile.id.find("geohide") != std::string::npos) {
         add_resolved_host("dns.geohide.ru");
-    } else if (profile.id.find("bezmezhau") != std::string::npos) {
-        add_resolved_host("dns.bezmezhau.com");
+    } else if (profile.id == "bezmezhau_ru") {
         add_resolved_host("sync.bezmezhau.com");
-        add_resolved_host("bezmezhau.com");
+        add_candidate("178.18.158.197", "preset", true);
         add_candidate("185.236.10.189", "preset", true);
+    } else if (profile.id == "bezmezhau" || profile.id.find("bezmezhau") != std::string::npos) {
+        add_resolved_host("dns.bezmezhau.com");
         add_candidate("143.20.64.55", "preset", true);
         add_candidate("31.58.216.201", "preset", true);
         add_candidate("181.215.40.49", "preset", true);
-    } else if (profile.id.find("zapret") != std::string::npos) {
-        add_resolved_host("dns.zapret.moe");
-    } else if (profile.id.find("malw") != std::string::npos) {
-        add_resolved_host("dns.malw.link");
-    } else if (profile.id.find("astracat") != std::string::npos) {
-        add_resolved_host("dns.astracat.ru");
-    } else if (profile.id.find("mafioznik") != std::string::npos) {
-        add_resolved_host("dns.mafioznik.xyz");
-    } else if (profile.id.find("shecan") != std::string::npos) {
-        add_resolved_host("free.shecan.ir");
+    } else if (profile.id == "magicdns" || profile.id.find("magicdns") != std::string::npos) {
+        add_resolved_host("dns.magicdns.ru");
+    } else if (profile.id == "lunemi" || profile.id.find("lunemi") != std::string::npos) {
+        add_resolved_host("lunemi.ru");
     } else if (profile.id == "dns_ai" || profile.id.find("dns_ai") != std::string::npos) {
-        add_resolved_host("dns.dns-ai.ru");
+        add_resolved_host("cf.dns-ai.ru");
+    } else if (profile.id == "zapret" || profile.id.find("zapret") != std::string::npos) {
+        add_resolved_host("dns.zapret.moe");
     }
 
     // 5. Safe HTTPS web scraping from provider webpage (defer UDP probing to verify_profile)
     if (!profile.website_url.empty() &&
         !is_cancelled(cancel_flag) &&
-        profile.id != "geohide_eu" &&
-        profile.id != "geohide_us" &&
-        profile.id != "dns_ai") {
+        !should_skip_website_discovery(webHost)) {
         auto scraped = scrape_ips_from_webpage(profile.website_url, 2200, cancel_flag);
         size_t added_scraped = 0;
         for (const auto& ip : scraped) {

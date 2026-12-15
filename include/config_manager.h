@@ -136,6 +136,17 @@ public:
      */
     static std::vector<DnsProfile> get_default_presets();
 
+    /**
+     * @brief Finds a standard built-in preset profile by ID.
+     */
+    static std::optional<DnsProfile> get_default_preset_by_id(const std::string& id);
+
+    /**
+     * @brief Resets a built-in profile's IPv4/IPv6 addresses and IP pool back to factory defaults.
+     * @return True if the profile is a non-DHCP built-in preset and was reset.
+     */
+    bool reset_profile_ips_to_default(const std::string& id);
+
 private:
     static std::filesystem::path resolve_default_config_path();
 

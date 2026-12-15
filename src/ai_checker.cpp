@@ -2236,6 +2236,20 @@ ai_http::Decision ai_http::evaluate_script(const std::string& raw, bool retried)
 
 bool AiChecker::ranks_before(const ProfileAiCheckResult& a, const ProfileAiCheckResult& b) {
     if (a.available_count != b.available_count) return a.available_count > b.available_count;
+    const auto hard_failures = [](const ProfileAiCheckResult& r) {
+        int count = 0;
+        for (const auto* cell : {&r.chatgpt, &r.claude, &r.gemini, &r.copilot}) {
+            if (cell->status == AiAccessStatus::GeoBlocked ||
+                cell->status == AiAccessStatus::DnsFailed ||
+                cell->status == AiAccessStatus::Unreachable) {
+                ++count;
+            }
+        }
+        return count;
+    };
+    const int hf_a = hard_failures(a);
+    const int hf_b = hard_failures(b);
+    if (hf_a != hf_b) return hf_a < hf_b;
     const auto latency = [](int ms) { return ms > 0 ? ms : std::numeric_limits<int>::max(); };
     return latency(a.avg_latency_ms) < latency(b.avg_latency_ms);
 }

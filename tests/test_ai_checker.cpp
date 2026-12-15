@@ -407,6 +407,20 @@ void test_ranking_and_completion() {
     a.avg_latency_ms = -1;
     TEST_CHECK(AiChecker::ranks_before(b, a), "An unknown time is not faster");
     TEST_CHECK(!AiChecker::ranks_before(a, a), "Equal results retain their order");
+    ProfileAiCheckResult smartDns, plainDns;
+    smartDns.available_count = plainDns.available_count = 1;
+    smartDns.avg_latency_ms = 250;
+    plainDns.avg_latency_ms = 25;
+    smartDns.chatgpt.status = AiAccessStatus::Available;
+    smartDns.claude.status  = AiAccessStatus::Inconclusive;
+    smartDns.gemini.status  = AiAccessStatus::Inconclusive;
+    smartDns.copilot.status = AiAccessStatus::Unstable;
+    plainDns.chatgpt.status = AiAccessStatus::Inconclusive;
+    plainDns.claude.status  = AiAccessStatus::GeoBlocked;
+    plainDns.gemini.status  = AiAccessStatus::Available;
+    plainDns.copilot.status = AiAccessStatus::Inconclusive;
+    TEST_CHECK(AiChecker::ranks_before(smartDns, plainDns) && !AiChecker::ranks_before(plainDns, smartDns),
+               "On equal available_count, Inconclusive (0 hard blocks) ranks ahead of GeoBlocked");
     a.chatgpt.status = AiAccessStatus::Inconclusive;
     a.chatgpt.latency_ms = 10;
     a.claude.status = AiAccessStatus::Available;
@@ -439,13 +453,13 @@ void test_ranking_and_completion() {
 void test_profile_result_aggregation_and_cancellation() {
     // Case 1: All 4 services Available
     ProfileAiCheckResult r1;
-    r1.profile_id = "comss";
-    r1.profile_name = "Comss.one DNS";
-    r1.dns_ip_used = "83.220.169.155";
-    r1.chatgpt = {AiService::ChatGPT, AiAccessStatus::Available, "83.220.169.155", 40, L"Available"};
-    r1.claude  = {AiService::Claude,  AiAccessStatus::Available, "83.220.169.155", 50, L"Available"};
-    r1.gemini  = {AiService::Gemini,  AiAccessStatus::Available, "83.220.169.155", 60, L"Available"};
-    r1.copilot = {AiService::Copilot, AiAccessStatus::Available, "83.220.169.155", 70, L"Available"};
+    r1.profile_id = "pereval";
+    r1.profile_name = "Pereval DNS";
+    r1.dns_ip_used = "153.80.200.170";
+    r1.chatgpt = {AiService::ChatGPT, AiAccessStatus::Available, "153.80.200.170", 40, L"Available"};
+    r1.claude  = {AiService::Claude,  AiAccessStatus::Available, "153.80.200.170", 50, L"Available"};
+    r1.gemini  = {AiService::Gemini,  AiAccessStatus::Available, "153.80.200.170", 60, L"Available"};
+    r1.copilot = {AiService::Copilot, AiAccessStatus::Available, "153.80.200.170", 70, L"Available"};
 
     AiChecker::aggregate_profile_result(r1);
     TEST_CHECK(r1.available_count == 4, "4/4 available services counted as 4");
@@ -484,9 +498,9 @@ void test_profile_result_aggregation_and_cancellation() {
 
     // Case 5: Pre-cancelled check_profiles exits immediately without network blocking or callbacks
     DnsProfile p1;
-    p1.id = "comss";
-    p1.name = "Comss";
-    p1.primary_ipv4 = "83.220.169.155";
+    p1.id = "pereval";
+    p1.name = "Pereval";
+    p1.primary_ipv4 = "153.80.200.170";
 
     DnsProfile p2;
     p2.id = "cloudflare";

@@ -1,4 +1,5 @@
 #include "smartdns_verifier.h"
+#include "ai_checker.h"
 #include "config_manager.h"
 
 #include <windows.h>
@@ -31,8 +32,8 @@ int g_fail = 0;
 void test_public_ipv4_validation() {
     TEST_CHECK(SmartDnsVerifier::is_valid_public_ipv4("8.8.8.8"), "Valid public IPv4 8.8.8.8");
     TEST_CHECK(SmartDnsVerifier::is_valid_public_ipv4("1.1.1.1"), "Valid public IPv4 1.1.1.1");
-    TEST_CHECK(SmartDnsVerifier::is_valid_public_ipv4("83.220.169.155"), "Valid public IPv4 Comss IP");
-    TEST_CHECK(SmartDnsVerifier::is_valid_public_ipv4("193.233.112.67"), "Valid public IPv4 GeoHide IP");
+    TEST_CHECK(SmartDnsVerifier::is_valid_public_ipv4("153.80.200.170"), "Valid public IPv4 Pereval IP");
+    TEST_CHECK(SmartDnsVerifier::is_valid_public_ipv4("143.20.64.192"), "Valid public IPv4 GeoHide IP");
 
     // Link-local 169.254.0.0/16 & RFC1918 172.16.0.0/12 boundaries
     TEST_CHECK(SmartDnsVerifier::is_valid_public_ipv4("169.253.255.255"), "Allow public 169.253.255.255");
@@ -174,29 +175,29 @@ void test_apply_best_ips_offline() {
         SmartDnsVerificationResult dohOnlyRes;
         dohOnlyRes.profile_id = "dns_ai";
         dohOnlyRes.profile_name = "DNS-AI (DoH)";
-        dohOnlyRes.original_primary_ip = "194.87.196.13";
-        dohOnlyRes.original_secondary_ip = "45.151.102.219";
-        dohOnlyRes.best_primary_ip = "194.87.196.13";
-        dohOnlyRes.best_secondary_ip = "45.151.102.219";
+        dohOnlyRes.original_primary_ip = "104.21.82.125";
+        dohOnlyRes.original_secondary_ip = "172.67.157.232";
+        dohOnlyRes.best_primary_ip = "104.21.82.125";
+        dohOnlyRes.best_secondary_ip = "172.67.157.232";
         dohOnlyRes.best_primary_latency = -1;
         dohOnlyRes.best_secondary_latency = -1;
         dohOnlyRes.best_latency_ms = 38;
-        dohOnlyRes.doh_result.doh_url = "https://dns.dns-ai.ru/dns-query";
+        dohOnlyRes.doh_result.doh_url = "https://cf.dns-ai.ru/dns-query";
         dohOnlyRes.doh_result.is_working = true;
         dohOnlyRes.doh_result.latency_ms = 38;
         dohOnlyRes.doh_result.http_status = 200;
         dohOnlyRes.is_doh_only = true;
         dohOnlyRes.ip_updated = false;
         dohOnlyRes.candidate_ips = {
-            {"194.87.196.13", -1, false, "preset"},
-            {"45.151.102.219", -1, false, "preset"}
+            {"104.21.82.125", -1, false, "preset"},
+            {"172.67.157.232", -1, false, "preset"}
         };
 
         int dohUpdated = SmartDnsVerifier::apply_best_ips(cfg, {dohOnlyRes});
         auto dnsAiAfter = cfg.get_profile_by_id("dns_ai");
         TEST_CHECK(dohUpdated == 0 && dnsAiAfter.has_value() &&
-                   dnsAiAfter->primary_ipv4 == "194.87.196.13" &&
-                   dnsAiAfter->secondary_ipv4 == "45.151.102.219" &&
+                   dnsAiAfter->primary_ipv4 == "104.21.82.125" &&
+                   dnsAiAfter->secondary_ipv4 == "172.67.157.232" &&
                    dnsAiAfter->ip_pool.size() == 2,
                    "apply_best_ips preserves DoH-only dns_ai primary/secondary IPs and ip_pool");
     }
@@ -213,73 +214,126 @@ void test_apply_best_ips_offline() {
 }
 
 void test_candidate_discovery() {
-    DnsProfile testProfile;
-    testProfile.id = "comss";
-    testProfile.name = "Comss.one DNS";
-    testProfile.primary_ipv4 = "83.220.169.155";
-    testProfile.secondary_ipv4 = "212.109.195.93";
-    testProfile.doh_template = "https://dns.comss.one/dns-query";
-    testProfile.website_url = "https://dns.comss.one/";
-    testProfile.is_smart_dns = true;
-
-    auto candidates = SmartDnsVerifier::discover_candidate_ips(testProfile);
-    TEST_CHECK(!candidates.empty(), "Discovered candidates list is not empty");
-
-    bool hasPrimary = false;
-    bool hasSecondary = false;
-    bool allPublicValid = true;
-    bool allSourcesPopulated = true;
-    for (const auto& item : candidates) {
-        const std::string& ip = item.ip;
-        if (ip == "83.220.169.155") hasPrimary = true;
-        if (ip == "212.109.195.93") hasSecondary = true;
-        if (!SmartDnsVerifier::is_valid_public_ipv4(ip)) {
-            allPublicValid = false;
+    auto verify_common = [](const std::vector<DnsIpCandidate>& cands, const char* label) {
+        bool allPublicValid = true;
+        bool allSourcesPopulated = true;
+        for (const auto& item : cands) {
+            if (!SmartDnsVerifier::is_valid_public_ipv4(item.ip)) {
+                allPublicValid = false;
+            }
+            if (item.source.empty()) {
+                allSourcesPopulated = false;
+            }
         }
-        if (item.source.empty()) {
-            allSourcesPopulated = false;
+        TEST_CHECK(!cands.empty(), std::string(label) + ": candidates list is not empty");
+        TEST_CHECK(allPublicValid, std::string(label) + ": every candidate IP is a valid public IPv4");
+        TEST_CHECK(allSourcesPopulated, std::string(label) + ": every candidate has non-empty source metadata");
+    };
+
+    DnsProfile perevalProfile;
+    perevalProfile.id = "pereval";
+    perevalProfile.name = "Pereval DNS";
+    perevalProfile.primary_ipv4 = "153.80.200.170";
+    perevalProfile.doh_template = "https://free.pereval.top/dns-query";
+    perevalProfile.website_url = "https://pereval.top/";
+    perevalProfile.is_smart_dns = true;
+    perevalProfile.ip_pool = {"153.80.200.170"};
+
+    auto perevalCandidates = SmartDnsVerifier::discover_candidate_ips(perevalProfile);
+    verify_common(perevalCandidates, "pereval");
+    bool hasPerevalPri = false;
+    for (const auto& item : perevalCandidates) {
+        if (item.ip == "153.80.200.170") hasPerevalPri = true;
+    }
+    TEST_CHECK(hasPerevalPri, "pereval candidates include configured primary IP 153.80.200.170");
+
+    DnsProfile wlrusProfile;
+    wlrusProfile.id = "wlrus";
+    wlrusProfile.name = "WL DNS (WLRus)";
+    wlrusProfile.primary_ipv4 = "95.85.240.254";
+    wlrusProfile.secondary_ipv4 = "138.124.254.134";
+    wlrusProfile.doh_template = "https://dns.wlrus.cfd/dns-query";
+    wlrusProfile.website_url = "https://site.dns.wlrus.cfd/";
+    wlrusProfile.is_smart_dns = true;
+    wlrusProfile.ip_pool = {"95.85.240.254", "138.124.254.134"};
+
+    auto wlrusCandidates = SmartDnsVerifier::discover_candidate_ips(wlrusProfile);
+    verify_common(wlrusCandidates, "wlrus");
+    bool hasWlrusPri = false;
+    bool hasWlrusSec = false;
+    for (const auto& item : wlrusCandidates) {
+        if (item.ip == "95.85.240.254") hasWlrusPri = true;
+        if (item.ip == "138.124.254.134") hasWlrusSec = true;
+    }
+    TEST_CHECK(hasWlrusPri && hasWlrusSec, "wlrus candidates include primary and secondary IPs");
+
+    DnsProfile geohideProfile;
+    geohideProfile.id = "geohide";
+    geohideProfile.name = "GeoHide DNS";
+    geohideProfile.primary_ipv4 = "143.20.64.192";
+    geohideProfile.secondary_ipv4 = "37.221.93.128";
+    geohideProfile.doh_template = "https://dns.geohide.ru/dns-query";
+    geohideProfile.website_url = "https://github.com/Internet-Helper/GeoHideDNS";
+    geohideProfile.is_smart_dns = true;
+    geohideProfile.ip_pool = {"143.20.64.192", "37.221.93.128"};
+
+    auto geohideCandidates = SmartDnsVerifier::discover_candidate_ips(geohideProfile);
+    verify_common(geohideCandidates, "geohide");
+    auto githubIps = AiChecker::resolve_domain_all_via_dns("1.1.1.1", "github.com", 1000);
+    bool hasGeohidePri = false;
+    bool hasGeohideSec = false;
+    bool hasGithubIp = false;
+    bool hasScrapedWeb = false;
+    for (const auto& item : geohideCandidates) {
+        if (item.ip == "143.20.64.192") hasGeohidePri = true;
+        if (item.ip == "37.221.93.128") hasGeohideSec = true;
+        if (item.source == "scraped_web") hasScrapedWeb = true;
+        if (item.ip.rfind("140.82.", 0) == 0 ||
+            std::find(githubIps.begin(), githubIps.end(), item.ip) != githubIps.end()) {
+            hasGithubIp = true;
         }
     }
-    TEST_CHECK(allPublicValid, "Every discovered candidate IP is a valid public IPv4");
-    TEST_CHECK(allSourcesPopulated, "Every discovered candidate has non-empty source metadata");
-    TEST_CHECK(hasPrimary, "Candidates include configured primary IP");
-    TEST_CHECK(hasSecondary, "Candidates include configured secondary IP");
+    TEST_CHECK(hasGeohidePri && hasGeohideSec && !hasGithubIp && !hasScrapedWeb,
+               "geohide discovery includes DNS nodes and excludes github.com website host/scraping");
 
     DnsProfile bezRuProfile;
     bezRuProfile.id = "bezmezhau_ru";
     bezRuProfile.name = "Bezmezhau DNS (RF)";
-    bezRuProfile.primary_ipv4 = "185.236.10.189";
-    bezRuProfile.secondary_ipv4 = "31.58.216.201";
+    bezRuProfile.primary_ipv4 = "178.18.158.197";
+    bezRuProfile.secondary_ipv4 = "185.236.10.189";
     bezRuProfile.doh_template = "https://sync.bezmezhau.com/dns-query";
     bezRuProfile.is_smart_dns = true;
-    bezRuProfile.ip_pool = {"185.236.10.189", "31.58.216.201", "143.20.64.55", "181.215.40.49"};
+    bezRuProfile.ip_pool = {"178.18.158.197", "185.236.10.189"};
 
     auto bezRuCandidates = SmartDnsVerifier::discover_candidate_ips(bezRuProfile);
-    bool hasRfInBezRu = false;
-    bool hasSecInBezRu = false;
+    bool hasRfPriInBezRu = false;
+    bool hasRfSecInBezRu = false;
+    bool hasGlobalInBezRu = false;
     for (const auto& item : bezRuCandidates) {
-        if (item.ip == "185.236.10.189") hasRfInBezRu = true;
-        if (item.ip == "31.58.216.201") hasSecInBezRu = true;
+        if (item.ip == "178.18.158.197") hasRfPriInBezRu = true;
+        if (item.ip == "185.236.10.189") hasRfSecInBezRu = true;
+        if (item.ip == "143.20.64.55" || item.ip == "31.58.216.201") hasGlobalInBezRu = true;
     }
-    TEST_CHECK(hasRfInBezRu && hasSecInBezRu, "Bezmezhau RU candidates include RF primary and secondary IPs");
+    TEST_CHECK(hasRfPriInBezRu && hasRfSecInBezRu && !hasGlobalInBezRu,
+               "Bezmezhau RU candidates include RF IPs and exclude Global IPs");
 
     DnsProfile dnsAiProfile;
     dnsAiProfile.id = "dns_ai";
     dnsAiProfile.name = "DNS-AI (DoH)";
-    dnsAiProfile.primary_ipv4 = "194.87.196.13";
-    dnsAiProfile.secondary_ipv4 = "45.151.102.219";
-    dnsAiProfile.doh_template = "https://dns.dns-ai.ru/dns-query";
+    dnsAiProfile.primary_ipv4 = "104.21.82.125";
+    dnsAiProfile.secondary_ipv4 = "172.67.157.232";
+    dnsAiProfile.doh_template = "https://cf.dns-ai.ru/dns-query";
     dnsAiProfile.website_url = "https://dns-ai.ru/";
     dnsAiProfile.is_smart_dns = true;
-    dnsAiProfile.ip_pool = {"194.87.196.13", "45.151.102.219"};
+    dnsAiProfile.ip_pool = {"104.21.82.125", "172.67.157.232"};
 
     auto dnsAiCandidates = SmartDnsVerifier::discover_candidate_ips(dnsAiProfile);
     bool hasDnsAiPri = false;
     bool hasDnsAiSec = false;
     bool hasDnsAiWebProxyIp = false;
     for (const auto& item : dnsAiCandidates) {
-        if (item.ip == "194.87.196.13") hasDnsAiPri = true;
-        if (item.ip == "45.151.102.219") hasDnsAiSec = true;
+        if (item.ip == "104.21.82.125") hasDnsAiPri = true;
+        if (item.ip == "172.67.157.232") hasDnsAiSec = true;
         if (item.ip == "152.228.98.30") hasDnsAiWebProxyIp = true;
     }
     TEST_CHECK(hasDnsAiPri && hasDnsAiSec && !hasDnsAiWebProxyIp,
@@ -312,11 +366,11 @@ void test_live_doh_verification() {
         TEST_CHECK(resCf.http_status == 200 && resCf.latency_ms >= 0, "Cloudflare DoH returned HTTP 200");
     }
 
-    // Community server dns.comss.one may be geo-filtered or transiently unreachable; log without hard-failing
-    auto resComss = SmartDnsVerifier::verify_doh("https://dns.comss.one/dns-query", 3500);
-    std::cout << "[INFO] Community DoH https://dns.comss.one/dns-query working="
-              << (resComss.is_working ? "true" : "false")
-              << " status=" << resComss.http_status << std::endl;
+    // Community server free.pereval.top may be geo-filtered or transiently unreachable; log without hard-failing
+    auto resPereval = SmartDnsVerifier::verify_doh("https://free.pereval.top/dns-query", 3500);
+    std::cout << "[INFO] Community DoH https://free.pereval.top/dns-query working="
+              << (resPereval.is_working ? "true" : "false")
+              << " status=" << resPereval.http_status << std::endl;
 
     auto resCleartext = SmartDnsVerifier::verify_doh("http://cloudflare-dns.com/dns-query", 1000);
     TEST_CHECK(!resCleartext.is_working, "Cleartext http:// DoH URL is rejected");
@@ -340,16 +394,16 @@ void test_profile_verification() {
     DnsProfile dnsAiProfile;
     dnsAiProfile.id = "dns_ai";
     dnsAiProfile.name = "DNS-AI (DoH)";
-    dnsAiProfile.primary_ipv4 = "194.87.196.13";
-    dnsAiProfile.secondary_ipv4 = "45.151.102.219";
-    dnsAiProfile.doh_template = "https://dns.dns-ai.ru/dns-query";
+    dnsAiProfile.primary_ipv4 = "104.21.82.125";
+    dnsAiProfile.secondary_ipv4 = "172.67.157.232";
+    dnsAiProfile.doh_template = "https://cf.dns-ai.ru/dns-query";
     dnsAiProfile.website_url = "https://dns-ai.ru/";
     dnsAiProfile.is_smart_dns = true;
-    dnsAiProfile.ip_pool = {"194.87.196.13", "45.151.102.219"};
+    dnsAiProfile.ip_pool = {"104.21.82.125", "172.67.157.232"};
 
     auto aiRes = SmartDnsVerifier::verify_profile(dnsAiProfile);
-    TEST_CHECK(aiRes.best_primary_ip == "194.87.196.13" &&
-               aiRes.best_secondary_ip == "45.151.102.219" &&
+    TEST_CHECK(aiRes.best_primary_ip == "104.21.82.125" &&
+               aiRes.best_secondary_ip == "172.67.157.232" &&
                !aiRes.ip_updated,
                "verify_profile preserves primary/secondary IPs and ip_updated==false for DoH-only dns_ai");
     if (aiRes.doh_result.is_working) {

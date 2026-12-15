@@ -1,5 +1,5 @@
-# Packages QuickDNS Portable ZIP archive (e.g. dist/QuickDNS-v2.4.1-Portable.zip).
-# Auto-detects version from CMakeLists.txt (2.4.1) unless -Version is explicitly passed.
+# Packages QuickDNS Portable ZIP archive (e.g. dist/QuickDNS-v2.4.2-Portable.zip).
+# Auto-detects version from CMakeLists.txt (2.4.2) unless -Version is explicitly passed.
 [CmdletBinding()]
 param(
     [string]$Version,

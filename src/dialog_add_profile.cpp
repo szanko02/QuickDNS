@@ -1057,7 +1057,7 @@ void AddProfileDialog::create_controls() {
         lm.innerX + lm.innerEditPadX, lm.yName + lm.innerEditOffsetY, fullEditW, lm.innerEditH,
         m_hWnd, reinterpret_cast<HMENU>(static_cast<INT_PTR>(IDC_EDIT_NAME)), m_hInstance, nullptr);
     SendMessageW(m_hEditName, WM_SETFONT, reinterpret_cast<WPARAM>(m_hFontRegular), TRUE);
-    SendMessageW(m_hEditName, EM_SETCUEBANNER, TRUE, reinterpret_cast<LPARAM>(L"DNS-AI"));
+    SendMessageW(m_hEditName, EM_SETCUEBANNER, TRUE, reinterpret_cast<LPARAM>(L"Перевал DNS"));
     attach_edit_effects(m_hEditName, static_cast<size_t>(FieldIndex::Name), 501);
 
     m_hEditPri = CreateWindowExW(0, WC_EDITW, L"",
@@ -1065,7 +1065,7 @@ void AddProfileDialog::create_controls() {
         lm.innerX + lm.innerEditPadX, lm.yIpRow + lm.innerMonoOffsetY, colEditW, lm.innerMonoH,
         m_hWnd, reinterpret_cast<HMENU>(static_cast<INT_PTR>(IDC_EDIT_PRI_IPV4)), m_hInstance, nullptr);
     SendMessageW(m_hEditPri, WM_SETFONT, reinterpret_cast<WPARAM>(m_hFontMono), TRUE);
-    SendMessageW(m_hEditPri, EM_SETCUEBANNER, TRUE, reinterpret_cast<LPARAM>(L"194.87.196.13"));
+    SendMessageW(m_hEditPri, EM_SETCUEBANNER, TRUE, reinterpret_cast<LPARAM>(L"153.80.200.170"));
     attach_edit_effects(m_hEditPri, static_cast<size_t>(FieldIndex::PrimaryIpv4), 502);
 
     m_hEditSec = CreateWindowExW(0, WC_EDITW, L"",
@@ -1073,7 +1073,7 @@ void AddProfileDialog::create_controls() {
         col2X + lm.innerEditPadX, lm.yIpRow + lm.innerMonoOffsetY, col2EditW, lm.innerMonoH,
         m_hWnd, reinterpret_cast<HMENU>(static_cast<INT_PTR>(IDC_EDIT_SEC_IPV4)), m_hInstance, nullptr);
     SendMessageW(m_hEditSec, WM_SETFONT, reinterpret_cast<WPARAM>(m_hFontMono), TRUE);
-    SendMessageW(m_hEditSec, EM_SETCUEBANNER, TRUE, reinterpret_cast<LPARAM>(L"45.151.102.219"));
+    SendMessageW(m_hEditSec, EM_SETCUEBANNER, TRUE, reinterpret_cast<LPARAM>(L"94.140.15.15"));
     attach_edit_effects(m_hEditSec, static_cast<size_t>(FieldIndex::SecondaryIpv4), 503);
 
     m_hEditDoh = CreateWindowExW(0, WC_EDITW, L"",
@@ -1081,7 +1081,7 @@ void AddProfileDialog::create_controls() {
         lm.innerX + lm.innerEditPadX, lm.yDoh + lm.innerMonoOffsetY, fullEditW, lm.innerMonoH,
         m_hWnd, reinterpret_cast<HMENU>(static_cast<INT_PTR>(IDC_EDIT_DOH)), m_hInstance, nullptr);
     SendMessageW(m_hEditDoh, WM_SETFONT, reinterpret_cast<WPARAM>(m_hFontMono), TRUE);
-    SendMessageW(m_hEditDoh, EM_SETCUEBANNER, TRUE, reinterpret_cast<LPARAM>(L"https://dns.dns-ai.ru/dns-query"));
+    SendMessageW(m_hEditDoh, EM_SETCUEBANNER, TRUE, reinterpret_cast<LPARAM>(L"https://free.pereval.top/dns-query"));
     attach_edit_effects(m_hEditDoh, static_cast<size_t>(FieldIndex::DohTemplate), 504);
 
     m_hEditDesc = CreateWindowExW(0, WC_EDITW, L"",
@@ -1324,7 +1324,7 @@ void AddProfileDialog::on_save() {
     if (priStr.empty() || !quickdns::DnsManager::is_valid_ipv4(priStr)) {
         m_fieldErrors[static_cast<size_t>(FieldIndex::PrimaryIpv4)] = true;
         invalidate_field_box(static_cast<size_t>(FieldIndex::PrimaryIpv4));
-        MessageBoxW(m_hWnd, L"Укажите корректный основной IPv4-адрес (например, 194.87.196.13 или 94.140.14.14).", L"Некорректный адрес", MB_OK | MB_ICONWARNING);
+        MessageBoxW(m_hWnd, L"Укажите корректный основной IPv4-адрес (например, 153.80.200.170 или 94.140.14.14).", L"Некорректный адрес", MB_OK | MB_ICONWARNING);
         SetFocus(m_hEditPri);
         return;
     }

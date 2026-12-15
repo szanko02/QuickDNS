@@ -157,96 +157,156 @@ int main() {
     {
         ConfigManager cfg(testPath);
         auto profiles = cfg.get_all_profiles();
-        TEST_CHECK(!profiles.empty(), "Default profiles populated on missing config file");
+        TEST_CHECK(profiles.size() == 17, "Default profiles count is 17");
         TEST_CHECK(cfg.get_theme_mode() == "dark", "Default theme mode is 'dark'");
         TEST_CHECK(cfg.get_active_profile_id() == "dhcp", "Default active profile ID is 'dhcp'");
 
-        auto comss = cfg.get_profile_by_id("comss");
-        TEST_CHECK(comss.has_value(), "Preset 'comss' exists");
-        if (comss) {
-            TEST_CHECK(comss->primary_ipv4 == "83.220.169.155", "Comss primary IPv4 matches");
-            TEST_CHECK(comss->doh_template == "https://dns.comss.one/dns-query", "Comss DoH matches");
-            TEST_CHECK(comss->is_smart_dns && comss->is_builtin && !comss->is_dhcp, "Comss flags match");
-            TEST_CHECK(comss->website_url == "https://dns.comss.one/", "Comss website URL matches");
+        for (const char* retiredId : {"comss", "malw", "astracat", "mafioznik", "shecan", "controld", "akile"}) {
+            TEST_CHECK(!cfg.get_profile_by_id(retiredId).has_value(),
+                       std::string("Retired built-in preset absent: ") + retiredId);
         }
 
+        auto pereval = cfg.get_profile_by_id("pereval");
+        TEST_CHECK(pereval.has_value() &&
+                   pereval->primary_ipv4 == "153.80.200.170" &&
+                   pereval->secondary_ipv4.empty() &&
+                   pereval->doh_template == "https://free.pereval.top/dns-query" &&
+                   pereval->website_url == "https://pereval.top/" &&
+                   pereval->is_smart_dns && pereval->is_builtin && !pereval->is_dhcp &&
+                   pereval->ip_pool.size() == 1 &&
+                   pool_contains(pereval->ip_pool, "153.80.200.170"),
+                   "Preset 'pereval' verified");
+
+        auto wlrus = cfg.get_profile_by_id("wlrus");
+        TEST_CHECK(wlrus.has_value() &&
+                   wlrus->primary_ipv4 == "95.85.240.254" &&
+                   wlrus->secondary_ipv4 == "138.124.254.134" &&
+                   wlrus->doh_template == "https://dns.wlrus.cfd/dns-query" &&
+                   wlrus->website_url == "https://site.dns.wlrus.cfd/" &&
+                   wlrus->is_smart_dns && wlrus->is_builtin && !wlrus->is_dhcp &&
+                   wlrus->ip_pool.size() == 2,
+                   "Preset 'wlrus' verified");
+
+        auto webshift = cfg.get_profile_by_id("webshift");
+        TEST_CHECK(webshift.has_value() &&
+                   webshift->primary_ipv4 == "31.31.207.68" &&
+                   webshift->secondary_ipv4.empty() &&
+                   webshift->doh_template == "https://dns.webshiftvpn.ru/dns-query" &&
+                   webshift->website_url == "https://dns.webshiftvpn.ru/" &&
+                   webshift->is_smart_dns && webshift->is_builtin && !webshift->is_dhcp &&
+                   webshift->ip_pool.size() == 1,
+                   "Preset 'webshift' verified");
+
         auto geohide = cfg.get_profile_by_id("geohide");
-        TEST_CHECK(geohide.has_value() && geohide->primary_ipv4 == "193.233.112.67" &&
-                   geohide->doh_template == "https://dns.geohide.ru/dns-query" && geohide->is_smart_dns,
+        TEST_CHECK(geohide.has_value() &&
+                   geohide->primary_ipv4 == "143.20.64.192" &&
+                   geohide->secondary_ipv4 == "37.221.93.128" &&
+                   geohide->doh_template == "https://dns.geohide.ru/dns-query" &&
+                   geohide->website_url == "https://github.com/Internet-Helper/GeoHideDNS" &&
+                   geohide->is_smart_dns && geohide->ip_pool.size() == 6,
                    "Preset 'geohide' verified");
 
         auto geohide_eu = cfg.get_profile_by_id("geohide_eu");
-        TEST_CHECK(geohide_eu.has_value() && geohide_eu->primary_ipv4 == "45.13.237.213" &&
-                   geohide_eu->doh_template == "https://eu.geohide.ru/dns-query" && geohide_eu->is_smart_dns,
+        TEST_CHECK(geohide_eu.has_value() &&
+                   geohide_eu->primary_ipv4 == "37.221.93.128" &&
+                   geohide_eu->secondary_ipv4 == "45.131.64.204" &&
+                   geohide_eu->doh_template == "https://eu.geohide.ru/dns-query" &&
+                   geohide_eu->is_smart_dns && geohide_eu->ip_pool.size() == 6,
                    "Preset 'geohide_eu' verified");
 
         auto geohide_us = cfg.get_profile_by_id("geohide_us");
-        TEST_CHECK(geohide_us.has_value() && geohide_us->primary_ipv4 == "192.255.159.241" &&
-                   geohide_us->doh_template == "https://us.geohide.ru/dns-query" && geohide_us->is_smart_dns,
+        TEST_CHECK(geohide_us.has_value() &&
+                   geohide_us->primary_ipv4 == "192.255.159.240" &&
+                   geohide_us->secondary_ipv4 == "107.175.76.134" &&
+                   geohide_us->doh_template == "https://us.geohide.ru/dns-query" &&
+                   geohide_us->is_smart_dns && geohide_us->ip_pool.size() == 4,
                    "Preset 'geohide_us' verified");
 
         auto bezmezhau = cfg.get_profile_by_id("bezmezhau");
-        TEST_CHECK(bezmezhau.has_value() && bezmezhau->primary_ipv4 == "181.215.40.49" &&
+        TEST_CHECK(bezmezhau.has_value() &&
+                   bezmezhau->primary_ipv4 == "143.20.64.55" &&
+                   bezmezhau->secondary_ipv4 == "31.58.216.201" &&
                    bezmezhau->doh_template == "https://dns.bezmezhau.com/dns-query" &&
-                   bezmezhau->ip_pool.size() >= 4,
+                   bezmezhau->ip_pool.size() == 3 &&
+                   !pool_contains(bezmezhau->ip_pool, "185.236.10.189"),
                    "Preset 'bezmezhau' verified");
 
         auto bezmezhau_ru = cfg.get_profile_by_id("bezmezhau_ru");
-        TEST_CHECK(bezmezhau_ru.has_value() && bezmezhau_ru->primary_ipv4 == "185.236.10.189" &&
-                   bezmezhau_ru->secondary_ipv4 == "31.58.216.201" &&
+        TEST_CHECK(bezmezhau_ru.has_value() &&
+                   bezmezhau_ru->primary_ipv4 == "178.18.158.197" &&
+                   bezmezhau_ru->secondary_ipv4 == "185.236.10.189" &&
                    bezmezhau_ru->doh_template == "https://sync.bezmezhau.com/dns-query" &&
                    bezmezhau_ru->is_smart_dns && bezmezhau_ru->is_builtin &&
-                   bezmezhau_ru->ip_pool.size() == 4,
+                   bezmezhau_ru->ip_pool.size() == 2 &&
+                   !pool_contains(bezmezhau_ru->ip_pool, "143.20.64.55") &&
+                   !pool_contains(bezmezhau_ru->ip_pool, "31.58.216.201"),
                    "Preset 'bezmezhau_ru' verified");
 
-        auto zapret = cfg.get_profile_by_id("zapret");
-        TEST_CHECK(zapret.has_value() && zapret->primary_ipv4 == "83.217.211.149" &&
-                   zapret->doh_template == "https://dns.zapret.moe/dns-query" && zapret->is_smart_dns,
-                   "Preset 'zapret' verified");
+        auto magicdns = cfg.get_profile_by_id("magicdns");
+        TEST_CHECK(magicdns.has_value() &&
+                   magicdns->name == "MagicDNS (DoH)" &&
+                   magicdns->primary_ipv4 == "109.120.187.249" &&
+                   magicdns->secondary_ipv4 == "217.144.190.216" &&
+                   magicdns->doh_template == "https://dns.magicdns.ru/dns-query" &&
+                   magicdns->website_url == "https://magicdns.ru/" &&
+                   magicdns->is_smart_dns && magicdns->is_builtin &&
+                   magicdns->ip_pool.size() == 2,
+                   "Preset 'magicdns' verified");
 
-        auto malw = cfg.get_profile_by_id("malw");
-        TEST_CHECK(malw.has_value() && malw->primary_ipv4 == "179.254.166.171" &&
-                   malw->doh_template == "https://dns.malw.link/dns-query" && malw->is_smart_dns,
-                   "Preset 'malw' verified");
-
-        auto astracat = cfg.get_profile_by_id("astracat");
-        TEST_CHECK(astracat.has_value() && astracat->primary_ipv4 == "135.106.217.200" && astracat->is_smart_dns,
-                   "Preset 'astracat' verified");
-
-        auto mafioznik = cfg.get_profile_by_id("mafioznik");
-        TEST_CHECK(mafioznik.has_value() && mafioznik->primary_ipv4 == "103.27.157.38" && mafioznik->is_smart_dns,
-                   "Preset 'mafioznik' verified");
-
-        auto shecan = cfg.get_profile_by_id("shecan");
-        TEST_CHECK(shecan.has_value() && shecan->primary_ipv4 == "178.22.122.100" && shecan->is_smart_dns,
-                   "Preset 'shecan' verified");
-
-        auto controld = cfg.get_profile_by_id("controld");
-        TEST_CHECK(controld.has_value() && controld->primary_ipv4 == "76.76.2.0" && controld->is_smart_dns,
-                   "Preset 'controld' verified");
-
-        auto akile = cfg.get_profile_by_id("akile");
-        TEST_CHECK(akile.has_value() && akile->primary_ipv4 == "66.66.66.66" && akile->is_smart_dns,
-                   "Preset 'akile' verified");
+        auto lunemi = cfg.get_profile_by_id("lunemi");
+        TEST_CHECK(lunemi.has_value() &&
+                   lunemi->name == "Lunemi DNS (DoH)" &&
+                   lunemi->primary_ipv4 == "2.26.229.27" &&
+                   lunemi->secondary_ipv4.empty() &&
+                   lunemi->doh_template == "https://lunemi.ru/dns-query" &&
+                   lunemi->website_url == "https://dns.dagami.ru/" &&
+                   lunemi->is_smart_dns && lunemi->is_builtin &&
+                   lunemi->ip_pool.size() == 1,
+                   "Preset 'lunemi' verified");
 
         auto dns_ai = cfg.get_profile_by_id("dns_ai");
         TEST_CHECK(dns_ai.has_value() &&
                    dns_ai->name == "DNS-AI (DoH)" &&
-                   dns_ai->primary_ipv4 == "194.87.196.13" &&
-                   dns_ai->secondary_ipv4 == "45.151.102.219" &&
-                   dns_ai->primary_ipv6 == "2a00:b700:5::3:62" &&
-                   dns_ai->secondary_ipv6 == "2a12:5940:d4ef::219" &&
-                   dns_ai->doh_template == "https://dns.dns-ai.ru/dns-query" &&
+                   dns_ai->primary_ipv4 == "104.21.82.125" &&
+                   dns_ai->secondary_ipv4 == "172.67.157.232" &&
+                   dns_ai->primary_ipv6 == "2606:4700:3035::6815:527d" &&
+                   dns_ai->secondary_ipv6 == "2606:4700:3030::ac43:9de8" &&
+                   dns_ai->doh_template == "https://cf.dns-ai.ru/dns-query" &&
                    dns_ai->website_url == "https://dns-ai.ru/" &&
                    dns_ai->is_builtin && !dns_ai->is_dhcp && dns_ai->is_smart_dns &&
                    dns_ai->ip_pool.size() == 2 &&
-                   pool_contains(dns_ai->ip_pool, "194.87.196.13") &&
-                   pool_contains(dns_ai->ip_pool, "45.151.102.219"),
+                   pool_contains(dns_ai->ip_pool, "104.21.82.125") &&
+                   pool_contains(dns_ai->ip_pool, "172.67.157.232"),
                    "Preset 'dns_ai' (DNS-AI DoH) verified");
+
+        auto zapret = cfg.get_profile_by_id("zapret");
+        TEST_CHECK(zapret.has_value() &&
+                   zapret->name == "Zapret DNS (DoH)" &&
+                   zapret->primary_ipv4 == "188.114.96.11" &&
+                   zapret->secondary_ipv4 == "188.114.97.11" &&
+                   zapret->primary_ipv6 == "2a06:98c1:3120::b" &&
+                   zapret->secondary_ipv6 == "2a06:98c1:3121::b" &&
+                   zapret->doh_template == "https://dns.zapret.moe/dns-query" &&
+                   zapret->website_url.empty() &&
+                   zapret->is_smart_dns && zapret->is_builtin &&
+                   zapret->ip_pool.size() == 2,
+                   "Preset 'zapret' (Zapret DoH) verified");
 
         auto cloudflare = cfg.get_profile_by_id("cloudflare");
         TEST_CHECK(cloudflare.has_value() && !cloudflare->is_smart_dns && cloudflare->is_builtin,
                    "Preset 'cloudflare' verified");
+
+        auto google = cfg.get_profile_by_id("google");
+        TEST_CHECK(google.has_value() && !google->is_smart_dns && google->is_builtin,
+                   "Preset 'google' verified");
+
+        auto quad9 = cfg.get_profile_by_id("quad9");
+        TEST_CHECK(quad9.has_value() && !quad9->is_smart_dns && quad9->is_builtin,
+                   "Preset 'quad9' verified");
+
+        auto adguard = cfg.get_profile_by_id("adguard");
+        TEST_CHECK(adguard.has_value() && !adguard->is_smart_dns && adguard->is_builtin,
+                   "Preset 'adguard' verified");
 
         auto dhcp = cfg.get_profile_by_id("dhcp");
         TEST_CHECK(dhcp.has_value() && dhcp->is_dhcp && !dhcp->is_smart_dns && dhcp->is_builtin,
@@ -262,8 +322,8 @@ int main() {
 
         // Reject duplicate built-in ID
         DnsProfile dupBuiltin;
-        dupBuiltin.id = "comss";
-        dupBuiltin.name = "Duplicate Comss";
+        dupBuiltin.id = "pereval";
+        dupBuiltin.name = "Duplicate Pereval";
         dupBuiltin.primary_ipv4 = "1.2.3.4";
         bool addedDupBuiltin = cfg.add_profile(dupBuiltin);
         TEST_CHECK(!addedDupBuiltin, "add_profile rejects duplicate built-in ID");
@@ -375,9 +435,9 @@ int main() {
                    "Deleting active custom profile resets active_profile_id to 'dhcp'");
 
         // Built-in profiles cannot be deleted
-        bool deletedComss = cfgReloaded.delete_profile("comss");
+        bool deletedPereval = cfgReloaded.delete_profile("pereval");
         bool deletedDhcp = cfgReloaded.delete_profile("dhcp");
-        TEST_CHECK(!deletedComss && !deletedDhcp, "Built-in profiles cannot be deleted");
+        TEST_CHECK(!deletedPereval && !deletedDhcp, "Built-in profiles cannot be deleted");
     }
 
     // 3. Round-trip verification: quotes, backslashes, Cyrillic UTF-8, control characters
@@ -418,20 +478,64 @@ int main() {
             TEST_CHECK(copied && !ec, "Copied v2.0.1 fixture into isolated temp directory");
 
             ConfigManager cfgOld(tempV201Path);
-            TEST_CHECK(cfgOld.get_active_profile_id() == "comss", "Migrated v2.0.1 active_profile_id is 'comss'");
+            TEST_CHECK(cfgOld.get_active_profile_id() == "dhcp",
+                       "Migrated v2.0.1 retired active_profile_id 'comss' safely falls back to 'dhcp'");
             TEST_CHECK(cfgOld.get_ui_style() == "graphite", "Migrated v2.0.1 missing ui_style defaults safely to 'graphite'");
-            auto comss = cfgOld.get_profile_by_id("comss");
-            TEST_CHECK(comss.has_value() && comss->primary_ipv4 == "83.220.169.155" && comss->ip_pool.size() >= 3,
-                       "Migrated v2.0.1 'comss' populated ip_pool");
+            TEST_CHECK(cfgOld.get_all_profiles().size() == 17,
+                       "Migrated v2.0.1 contains exactly 17 canonical profiles");
+
+            for (const char* retiredId : {"comss", "malw", "astracat", "mafioznik", "shecan", "controld", "akile"}) {
+                TEST_CHECK(!cfgOld.get_profile_by_id(retiredId).has_value(),
+                           std::string("Migrated v2.0.1 purged retired built-in: ") + retiredId);
+            }
+
+            auto perevalMig = cfgOld.get_profile_by_id("pereval");
+            TEST_CHECK(perevalMig.has_value() && perevalMig->primary_ipv4 == "153.80.200.170",
+                       "Migrated v2.0.1 inserted missing 'pereval' preset");
+            auto wlrusMig = cfgOld.get_profile_by_id("wlrus");
+            TEST_CHECK(wlrusMig.has_value() && wlrusMig->primary_ipv4 == "95.85.240.254",
+                       "Migrated v2.0.1 inserted missing 'wlrus' preset");
+            auto webshiftMig = cfgOld.get_profile_by_id("webshift");
+            TEST_CHECK(webshiftMig.has_value() && webshiftMig->primary_ipv4 == "31.31.207.68",
+                       "Migrated v2.0.1 inserted missing 'webshift' preset");
+            auto magicMig = cfgOld.get_profile_by_id("magicdns");
+            TEST_CHECK(magicMig.has_value() && magicMig->primary_ipv4 == "109.120.187.249",
+                       "Migrated v2.0.1 inserted missing 'magicdns' preset");
+            auto lunemiMig = cfgOld.get_profile_by_id("lunemi");
+            TEST_CHECK(lunemiMig.has_value() && lunemiMig->primary_ipv4 == "2.26.229.27",
+                       "Migrated v2.0.1 inserted missing 'lunemi' preset");
             auto bezRu = cfgOld.get_profile_by_id("bezmezhau_ru");
-            TEST_CHECK(bezRu.has_value() && bezRu->primary_ipv4 == "185.236.10.189",
+            TEST_CHECK(bezRu.has_value() && bezRu->primary_ipv4 == "178.18.158.197",
                        "Migrated v2.0.1 inserted missing 'bezmezhau_ru' preset");
             auto dnsAiMigrated = cfgOld.get_profile_by_id("dns_ai");
             TEST_CHECK(dnsAiMigrated.has_value() &&
-                       dnsAiMigrated->primary_ipv4 == "194.87.196.13" &&
-                       dnsAiMigrated->doh_template == "https://dns.dns-ai.ru/dns-query" &&
+                       dnsAiMigrated->primary_ipv4 == "104.21.82.125" &&
+                       dnsAiMigrated->doh_template == "https://cf.dns-ai.ru/dns-query" &&
                        dnsAiMigrated->is_smart_dns && dnsAiMigrated->is_builtin,
                        "Migrated v2.0.1 auto-inserted missing 'dns_ai' (DNS-AI DoH) preset");
+
+            auto geohideMig = cfgOld.get_profile_by_id("geohide");
+            TEST_CHECK(geohideMig.has_value() &&
+                       geohideMig->primary_ipv4 == "143.20.64.192" &&
+                       geohideMig->secondary_ipv4 == "37.221.93.128" &&
+                       !pool_contains(geohideMig->ip_pool, "193.233.112.67"),
+                       "Migrated v2.0.1 replaced retired GeoHide IPs with live preset IPs");
+            auto bezMig = cfgOld.get_profile_by_id("bezmezhau");
+            TEST_CHECK(bezMig.has_value() &&
+                       bezMig->primary_ipv4 == "143.20.64.55" &&
+                       bezMig->secondary_ipv4 == "31.58.216.201",
+                       "Migrated v2.0.1 upgraded legacy Bezmezhau primary IP");
+            auto geohideUsMig = cfgOld.get_profile_by_id("geohide_us");
+            TEST_CHECK(geohideUsMig.has_value() &&
+                       geohideUsMig->primary_ipv4 == "192.255.159.240" &&
+                       geohideUsMig->secondary_ipv4 == "107.175.76.134",
+                       "Migrated v2.0.1 upgraded legacy GeoHide US primary IP");
+            auto zapretMig = cfgOld.get_profile_by_id("zapret");
+            TEST_CHECK(zapretMig.has_value() &&
+                       zapretMig->primary_ipv4 == "188.114.96.11" &&
+                       zapretMig->secondary_ipv4 == "188.114.97.11" &&
+                       !pool_contains(zapretMig->ip_pool, "83.217.211.149"),
+                       "Migrated v2.0.1 replaced retired Zapret IP with live DoH preset IPs");
         }
     }
 
@@ -552,6 +656,223 @@ int main() {
             TEST_CHECK(cfgSanitized.get_ui_style() == "graphite",
                        "Invalid on-disk ui_style safely falls back to 'graphite'");
         }
+    }
+
+    // 8. Stale/retired built-in IP pruning, legacy default primary upgrade, and retired profile purge on reload
+    {
+        const std::filesystem::path stalePath = tempDir / L"stale_builtin_ips.json";
+        {
+            nlohmann::json root = {
+                {"active_profile_id", "malw"},
+                {"theme", "dark"},
+                {"ui_style", "graphite"},
+                {"profiles", nlohmann::json::array({
+                    {
+                        {"id", "malw"},
+                        {"name", "Malw.link DNS"},
+                        {"primary_ipv4", "179.254.166.171"},
+                        {"is_builtin", true},
+                        {"is_dhcp", false},
+                        {"is_smart_dns", true},
+                        {"ip_pool", {"179.254.166.171"}}
+                    },
+                    {
+                        {"id", "geohide"},
+                        {"name", "GeoHide DNS"},
+                        {"primary_ipv4", "193.233.112.67"},
+                        {"secondary_ipv4", "193.233.112.88"},
+                        {"doh_template", "https://dns.geohide.ru/dns-query"},
+                        {"is_builtin", true},
+                        {"is_dhcp", false},
+                        {"is_smart_dns", true},
+                        {"ip_pool", {"193.233.112.67", "193.233.112.88", "45.144.31.119", "162.248.241.106", "5.175.161.3"}}
+                    },
+                    {
+                        {"id", "geohide_eu"},
+                        {"name", "GeoHide EU"},
+                        {"primary_ipv4", "5.175.161.3"},
+                        {"secondary_ipv4", "45.13.237.213"},
+                        {"doh_template", "https://eu.geohide.ru/dns-query"},
+                        {"is_builtin", true},
+                        {"is_dhcp", false},
+                        {"is_smart_dns", true},
+                        {"ip_pool", {"5.175.161.3", "45.13.237.213", "37.230.192.51", "193.233.112.130", "5.175.161.40"}}
+                    },
+                    {
+                        {"id", "geohide_us"},
+                        {"name", "GeoHide US"},
+                        {"primary_ipv4", "192.255.159.241"},
+                        {"secondary_ipv4", "192.3.233.253"},
+                        {"doh_template", "https://us.geohide.ru/dns-query"},
+                        {"is_builtin", true},
+                        {"is_dhcp", false},
+                        {"is_smart_dns", true},
+                        {"ip_pool", {"192.255.159.241", "192.3.233.253", "162.248.241.106"}}
+                    },
+                    {
+                        {"id", "bezmezhau"},
+                        {"name", "Bezmezhau"},
+                        {"primary_ipv4", "181.215.40.49"},
+                        {"secondary_ipv4", "185.236.10.189"},
+                        {"doh_template", "https://dns.bezmezhau.com/dns-query"},
+                        {"is_builtin", true},
+                        {"is_dhcp", false},
+                        {"is_smart_dns", true},
+                        {"ip_pool", {"181.215.40.49", "143.20.64.55", "31.58.216.201", "185.236.10.189"}}
+                    },
+                    {
+                        {"id", "bezmezhau_ru"},
+                        {"name", "Bezmezhau RU"},
+                        {"primary_ipv4", "185.236.10.189"},
+                        {"secondary_ipv4", "31.58.216.201"},
+                        {"doh_template", "https://sync.bezmezhau.com/dns-query"},
+                        {"is_builtin", true},
+                        {"is_dhcp", false},
+                        {"is_smart_dns", true},
+                        {"ip_pool", {"185.236.10.189", "31.58.216.201", "143.20.64.55"}}
+                    },
+                    {
+                        {"id", "dns_ai"},
+                        {"name", "DNS-AI (DoH)"},
+                        {"primary_ipv4", "194.87.196.13"},
+                        {"secondary_ipv4", "45.151.102.219"},
+                        {"doh_template", "https://dns.dns-ai.ru/dns-query"},
+                        {"is_builtin", true},
+                        {"is_dhcp", false},
+                        {"is_smart_dns", true},
+                        {"ip_pool", {"194.87.196.13", "45.151.102.219"}}
+                    },
+                    {
+                        {"id", "zapret"},
+                        {"name", "Zapret DNS"},
+                        {"primary_ipv4", "83.217.211.149"},
+                        {"secondary_ipv4", ""},
+                        {"doh_template", "https://dns.zapret.moe/dns-query"},
+                        {"is_builtin", true},
+                        {"is_dhcp", false},
+                        {"is_smart_dns", true},
+                        {"ip_pool", {"83.217.211.149"}}
+                    },
+                    {
+                        {"id", "user_custom"},
+                        {"name", "My Custom DNS"},
+                        {"primary_ipv4", "193.233.112.67"},
+                        {"secondary_ipv4", ""},
+                        {"is_builtin", false},
+                        {"is_dhcp", false},
+                        {"is_smart_dns", false},
+                        {"ip_pool", {"193.233.112.67"}}
+                    },
+                    {
+                        {"id", "dhcp"},
+                        {"name", "Автоматически (DHCP)"},
+                        {"is_builtin", true},
+                        {"is_dhcp", true},
+                        {"is_smart_dns", false}
+                    }
+                })}
+            };
+            std::ofstream out(stalePath, std::ios::out | std::ios::binary | std::ios::trunc);
+            out << root.dump(2);
+        }
+
+        ConfigManager cfgClean(stalePath);
+        TEST_CHECK(cfgClean.get_active_profile_id() == "dhcp",
+                   "Stale reload: retired active_profile_id 'malw' falls back to 'dhcp'");
+        TEST_CHECK(!cfgClean.get_profile_by_id("malw").has_value(),
+                   "Stale reload: retired built-in 'malw' purged");
+
+        auto geohide = cfgClean.get_profile_by_id("geohide");
+        TEST_CHECK(geohide.has_value() &&
+                   geohide->primary_ipv4 == "143.20.64.192" &&
+                   geohide->secondary_ipv4 == "37.221.93.128" &&
+                   !pool_contains(geohide->ip_pool, "193.233.112.67") &&
+                   !pool_contains(geohide->ip_pool, "193.233.112.88") &&
+                   !pool_contains(geohide->ip_pool, "45.144.31.119") &&
+                   !pool_contains(geohide->ip_pool, "162.248.241.106") &&
+                   pool_contains(geohide->ip_pool, "143.20.64.192") &&
+                   pool_contains(geohide->ip_pool, "5.175.161.3"),
+                   "Stale reload: GeoHide dead IPs pruned and replaced with official preset IPs");
+
+        auto geohideEu = cfgClean.get_profile_by_id("geohide_eu");
+        TEST_CHECK(geohideEu.has_value() &&
+                   geohideEu->primary_ipv4 == "5.175.161.3" &&
+                   geohideEu->secondary_ipv4 == "45.131.64.204" &&
+                   !pool_contains(geohideEu->ip_pool, "45.13.237.213") &&
+                   !pool_contains(geohideEu->ip_pool, "37.230.192.51") &&
+                   !pool_contains(geohideEu->ip_pool, "193.233.112.130") &&
+                   !pool_contains(geohideEu->ip_pool, "5.175.161.40"),
+                   "Stale reload: GeoHide EU kept live user primary, replaced retired secondary, pruned dead pool IPs");
+
+        auto geohideUs = cfgClean.get_profile_by_id("geohide_us");
+        TEST_CHECK(geohideUs.has_value() &&
+                   geohideUs->primary_ipv4 == "192.255.159.240" &&
+                   geohideUs->secondary_ipv4 == "107.175.76.134" &&
+                   !pool_contains(geohideUs->ip_pool, "162.248.241.106"),
+                   "Stale reload: GeoHide US upgraded legacy primary and pruned dead pool IP");
+
+        auto bezmezhau = cfgClean.get_profile_by_id("bezmezhau");
+        TEST_CHECK(bezmezhau.has_value() &&
+                   bezmezhau->primary_ipv4 == "143.20.64.55" &&
+                   bezmezhau->secondary_ipv4 == "31.58.216.201" &&
+                   !pool_contains(bezmezhau->ip_pool, "185.236.10.189"),
+                   "Stale reload: Bezmezhau upgraded primary and pruned RU-only 185.236.10.189");
+
+        auto bezmezhauRu = cfgClean.get_profile_by_id("bezmezhau_ru");
+        TEST_CHECK(bezmezhauRu.has_value() &&
+                   bezmezhauRu->primary_ipv4 == "185.236.10.189" &&
+                   bezmezhauRu->secondary_ipv4 == "178.18.158.197" &&
+                   pool_contains(bezmezhauRu->ip_pool, "185.236.10.189") &&
+                   pool_contains(bezmezhauRu->ip_pool, "178.18.158.197") &&
+                   !pool_contains(bezmezhauRu->ip_pool, "143.20.64.55") &&
+                   !pool_contains(bezmezhauRu->ip_pool, "31.58.216.201"),
+                   "Stale reload: Bezmezhau RU retained RU IPs, pruned Global IPs, and merged 178.18.158.197");
+
+        auto dnsAi = cfgClean.get_profile_by_id("dns_ai");
+        TEST_CHECK(dnsAi.has_value() &&
+                   dnsAi->primary_ipv4 == "104.21.82.125" &&
+                   dnsAi->secondary_ipv4 == "172.67.157.232" &&
+                   dnsAi->doh_template == "https://cf.dns-ai.ru/dns-query" &&
+                   !pool_contains(dnsAi->ip_pool, "194.87.196.13") &&
+                   !pool_contains(dnsAi->ip_pool, "45.151.102.219") &&
+                   pool_contains(dnsAi->ip_pool, "104.21.82.125") &&
+                   pool_contains(dnsAi->ip_pool, "172.67.157.232"),
+                   "Stale reload: DNS-AI dead IPs pruned and replaced with Cloudflare DoH preset IPs");
+
+        auto zapret = cfgClean.get_profile_by_id("zapret");
+        TEST_CHECK(zapret.has_value() &&
+                   zapret->primary_ipv4 == "188.114.96.11" &&
+                   zapret->secondary_ipv4 == "188.114.97.11" &&
+                   !pool_contains(zapret->ip_pool, "83.217.211.149"),
+                   "Stale reload: Zapret dead IP pruned and replaced with official DoH preset IPs");
+
+        auto userCustom = cfgClean.get_profile_by_id("user_custom");
+        TEST_CHECK(userCustom.has_value() &&
+                   !userCustom->is_builtin &&
+                   userCustom->primary_ipv4 == "193.233.112.67",
+                   "Stale reload: custom user profile preserved untouched");
+
+        // 9. Reset built-in profile IPs to factory defaults
+        auto defBezRu = ConfigManager::get_default_preset_by_id("bezmezhau_ru");
+        TEST_CHECK(defBezRu.has_value() &&
+                   defBezRu->primary_ipv4 == "178.18.158.197" &&
+                   defBezRu->secondary_ipv4 == "185.236.10.189",
+                   "get_default_preset_by_id returns factory preset for bezmezhau_ru");
+        TEST_CHECK(!ConfigManager::get_default_preset_by_id("user_custom").has_value(),
+                   "get_default_preset_by_id returns nullopt for custom profile");
+
+        TEST_CHECK(cfgClean.reset_profile_ips_to_default("bezmezhau_ru"),
+                   "reset_profile_ips_to_default succeeds for built-in bezmezhau_ru");
+        auto bezRuReset = cfgClean.get_profile_by_id("bezmezhau_ru");
+        TEST_CHECK(bezRuReset.has_value() &&
+                   bezRuReset->primary_ipv4 == "178.18.158.197" &&
+                   bezRuReset->secondary_ipv4 == "185.236.10.189" &&
+                   bezRuReset->ip_pool.size() == 2,
+                   "reset_profile_ips_to_default restores primary, secondary, and ip_pool");
+        TEST_CHECK(!cfgClean.reset_profile_ips_to_default("dhcp"),
+                   "reset_profile_ips_to_default rejects dhcp");
+        TEST_CHECK(!cfgClean.reset_profile_ips_to_default("user_custom"),
+                   "reset_profile_ips_to_default rejects custom profile");
     }
 
     std::filesystem::remove_all(tempDir, ec);

@@ -327,6 +327,48 @@ bool parse_profile_from_json_object(const json& j, DnsProfile& p, bool* out_was_
     return !p.id.empty();
 }
 
+bool is_retired_builtin_profile_id(const std::string& id) {
+    return id == "comss" ||
+           id == "malw" ||
+           id == "astracat" ||
+           id == "mafioznik" ||
+           id == "shecan" ||
+           id == "controld" ||
+           id == "akile";
+}
+
+bool is_retired_builtin_ip(const std::string& profile_id, const std::string& ip) {
+    if (ip.empty()) {
+        return false;
+    }
+    if (profile_id == "bezmezhau" && ip == "185.236.10.189") {
+        return true;
+    }
+    if (profile_id == "bezmezhau_ru" &&
+        (ip == "143.20.64.55" || ip == "31.58.216.201" || ip == "181.215.40.49")) {
+        return true;
+    }
+    static constexpr std::string_view kGlobalRetiredIps[] = {
+        "193.233.112.67",
+        "193.233.112.88",
+        "45.144.31.119",
+        "162.248.241.106",
+        "45.13.237.213",
+        "37.230.192.51",
+        "193.233.112.130",
+        "5.175.161.40",
+        "83.217.211.149",
+        "194.87.196.13",
+        "45.151.102.219"
+    };
+    for (std::string_view retired : kGlobalRetiredIps) {
+        if (ip == retired) {
+            return true;
+        }
+    }
+    return false;
+}
+
 } // namespace
 
 void to_json(json& j, const DnsProfile& p) {
@@ -554,75 +596,107 @@ bool ConfigManager::delete_profile(const std::string& id) {
 std::vector<DnsProfile> ConfigManager::get_default_presets() {
     return {
         {
-            "comss",
-            "Comss.one DNS",
-            "Comss.one DNS - Защита от цензуры, рекламы и быстрый доступ",
-            "83.220.169.155",
-            "212.109.195.93",
+            "pereval",
+            "Перевал DNS",
+            "Перевал DNS - Бесплатный SmartDNS для ChatGPT, Claude, Gemini и IDE (Германия)",
+            "153.80.200.170",
             "",
             "",
-            "https://dns.comss.one/dns-query",
+            "",
+            "https://free.pereval.top/dns-query",
             true,
             false,
             true,
-            "https://dns.comss.one/",
-            "ChatGPT, Copilot, Claude, Spotify, Canva, Notion, Instagram, Twitter/X",
-            {"83.220.169.155", "212.109.195.93", "195.133.25.16"}
+            "https://pereval.top/",
+            "ChatGPT, Claude, Gemini, AI Studio, Copilot, Grok, Cursor, JetBrains",
+            {"153.80.200.170"}
+        },
+        {
+            "wlrus",
+            "WL DNS (WLRus)",
+            "WL DNS - Быстрый SmartDNS (Нидерланды) для нейросетей, стримингов и разработки",
+            "95.85.240.254",
+            "138.124.254.134",
+            "",
+            "",
+            "https://dns.wlrus.cfd/dns-query",
+            true,
+            false,
+            true,
+            "https://site.dns.wlrus.cfd/",
+            "ChatGPT, Claude, Gemini, Copilot, Grok, Spotify, Netflix, Figma, JetBrains, Xbox",
+            {"95.85.240.254", "138.124.254.134"}
+        },
+        {
+            "webshift",
+            "WebShift DNS",
+            "WebShift DNS - Быстрый SmartDNS (Нидерланды) для ChatGPT, Claude, Gemini и Xbox",
+            "31.31.207.68",
+            "",
+            "",
+            "",
+            "https://dns.webshiftvpn.ru/dns-query",
+            true,
+            false,
+            true,
+            "https://dns.webshiftvpn.ru/",
+            "ChatGPT, Claude, Gemini, Copilot, Grok, Xbox Live",
+            {"31.31.207.68"}
         },
         {
             "geohide",
             "GeoHide DNS",
-            "GeoHide DNS - Обход региональных и географических ограничений",
-            "193.233.112.67",
-            "193.233.112.88",
+            "GeoHide DNS - Обход региональных и географических ограничений для нейросетей",
+            "143.20.64.192",
+            "37.221.93.128",
             "",
             "",
             "https://dns.geohide.ru/dns-query",
             true,
             false,
             true,
-            "https://geohide.ru/",
-            "ChatGPT, Claude, Gemini, Grok, Cursor, DeepL, Spotify, Notion, Canva, Autodesk",
-            {"193.233.112.67", "193.233.112.88", "45.144.31.119", "162.248.241.106"}
+            "https://github.com/Internet-Helper/GeoHideDNS",
+            "ChatGPT, Claude, Gemini, Copilot, Grok, Cursor, DeepL, Spotify, Notion, JetBrains",
+            {"143.20.64.192", "37.221.93.128", "37.221.93.141", "45.131.64.204", "31.25.239.132", "5.175.161.3"}
         },
         {
             "geohide_eu",
             "GeoHide EU (Европа)",
             "GeoHide DNS - Европейские серверы (Нидерланды / Германия) для обхода блокировок",
-            "45.13.237.213",
-            "5.175.161.3",
+            "37.221.93.128",
+            "45.131.64.204",
             "",
             "",
             "https://eu.geohide.ru/dns-query",
             true,
             false,
             true,
-            "https://geohide.ru/",
-            "ChatGPT, Claude, Gemini, Grok, Deezer, Spotify, Canva, Notion, JetBrains",
-            {"45.13.237.213", "5.175.161.3", "45.144.31.119", "193.233.112.67", "193.233.112.88"}
+            "https://github.com/Internet-Helper/GeoHideDNS",
+            "ChatGPT, Claude, Gemini, Copilot, Grok, Cursor, Spotify, Canva, Notion, JetBrains",
+            {"37.221.93.128", "45.131.64.204", "37.221.93.141", "143.20.64.192", "31.25.239.132", "5.175.161.3"}
         },
         {
             "geohide_us",
             "GeoHide US (США)",
-            "GeoHide DNS - Североамериканские серверы для обхода блокировок и сервисов США",
-            "192.255.159.241",
-            "192.3.233.253",
+            "GeoHide DNS - Североамериканские серверы для нейросетей и сервисов США",
+            "192.255.159.240",
+            "107.175.76.134",
             "",
             "",
             "https://us.geohide.ru/dns-query",
             true,
             false,
             true,
-            "https://geohide.ru/",
-            "ChatGPT, Claude, Gemini, Copilot, Grok, Spotify, Netflix US, Notion",
-            {"192.255.159.241", "192.3.233.253", "162.248.241.106", "45.144.31.119", "193.233.112.67"}
+            "https://github.com/Internet-Helper/GeoHideDNS",
+            "ChatGPT, Claude, Gemini, Copilot, Grok, Cursor, Spotify, Notion",
+            {"192.255.159.240", "107.175.76.134", "192.3.233.253", "192.255.159.241"}
         },
         {
             "bezmezhau",
             "Без межаў DNS",
-            "Без межаў DNS - Независимый и свободный доступ без цензуры",
-            "181.215.40.49",
+            "Без межаў DNS - Независимый SmartDNS для доступа к нейросетям и сервисам",
             "143.20.64.55",
+            "31.58.216.201",
             "",
             "",
             "https://dns.bezmezhau.com/dns-query",
@@ -630,15 +704,15 @@ std::vector<DnsProfile> ConfigManager::get_default_presets() {
             false,
             true,
             "https://bezmezhau.com/",
-            "ChatGPT, YouTube, Discord, Spotify, Twitter/X, Instagram, Reddit, TikTok",
-            {"181.215.40.49", "143.20.64.55", "31.58.216.201", "185.236.10.189"}
+            "ChatGPT, Claude, Gemini, Copilot, YouTube, Discord, Spotify, Instagram, Twitter/X",
+            {"143.20.64.55", "31.58.216.201", "181.215.40.49"}
         },
         {
             "bezmezhau_ru",
             "Без межаў DNS (РФ)",
-            "Без межаў DNS (РФ) - Выделенный сервер для пользователей из России",
+            "Без межаў DNS (РФ) - Выделенный узел SmartDNS для пользователей из России",
+            "178.18.158.197",
             "185.236.10.189",
-            "31.58.216.201",
             "",
             "",
             "https://sync.bezmezhau.com/dns-query",
@@ -646,136 +720,72 @@ std::vector<DnsProfile> ConfigManager::get_default_presets() {
             false,
             true,
             "https://bezmezhau.com/",
-            "ChatGPT, YouTube, Discord, Spotify, Twitter/X, Instagram, Reddit, TikTok",
-            {"185.236.10.189", "31.58.216.201", "143.20.64.55", "181.215.40.49"}
+            "ChatGPT, Claude, Gemini, Copilot, YouTube, Discord, Spotify, Instagram, Twitter/X",
+            {"178.18.158.197", "185.236.10.189"}
         },
         {
-            "zapret",
-            "Zapret DNS",
-            "Zapret DNS - Открытие заблокированных сервисов и нейросетей (Нидерланды)",
-            "83.217.211.149",
+            "magicdns",
+            "MagicDNS (DoH)",
+            "MagicDNS - Шифрованный SmartDNS (DoH) с AdBlock для ChatGPT, Claude, Gemini и Grok (Win11+)",
+            "109.120.187.249",
+            "217.144.190.216",
             "",
-            "2a03:afc0:9::235d",
             "",
-            "https://dns.zapret.moe/dns-query",
+            "https://dns.magicdns.ru/dns-query",
             true,
             false,
             true,
-            "https://zapret.moe/",
-            "Discord, YouTube, ChatGPT, Claude, Instagram, Twitter/X, RuTracker",
-            {"83.217.211.149"}
+            "https://magicdns.ru/",
+            "ChatGPT, Claude, Gemini, AI Studio, Copilot, Grok + AdBlock (только DoH)",
+            {"109.120.187.249", "217.144.190.216"}
         },
         {
-            "malw",
-            "Malw.link DNS",
-            "dns.malw.link - Разблокировка сайтов, блокировка рекламы и трекеров",
-            "179.254.166.171",
-            "164.5.224.81",
-            "2a12:bec4:1bb0:27dd::2",
-            "2a13:82c0:0:d::3",
-            "https://dns.malw.link/dns-query",
+            "lunemi",
+            "Lunemi DNS (DoH)",
+            "Lunemi DNS - Шифрованный SmartDNS (DoH, Германия) с AdBlock для нейросетей (Win11+)",
+            "2.26.229.27",
+            "",
+            "",
+            "",
+            "https://lunemi.ru/dns-query",
             true,
             false,
             true,
-            "https://info.dns.malw.link/",
-            "ChatGPT, Gemini, Spotify, Discord, Instagram, Twitter/X, Notion, Canva",
-            {"179.254.166.171", "164.5.224.81", "84.21.189.133", "64.188.98.242", "193.23.209.189"}
-        },
-        {
-            "astracat",
-            "Astracat DNS",
-            "Astracat DNS - Обход блокировок нейросетей, Discord и YouTube",
-            "135.106.217.200",
-            "185.139.69.24",
-            "",
-            "",
-            "https://dns.astracat.ru/dns-query",
-            true,
-            false,
-            true,
-            "https://astracat.ru/",
-            "ChatGPT, Claude, Discord, YouTube, Spotify, Twitter/X, Instagram, Notion",
-            {"135.106.217.200", "185.139.69.24", "185.236.104.104", "45.131.186.108"}
-        },
-        {
-            "mafioznik",
-            "Mafioznik DNS",
-            "Mafioznik.xyz - Комьюнити SmartDNS для разблокировки сервисов и игр",
-            "103.27.157.38",
-            "103.27.157.100",
-            "",
-            "",
-            "https://dns.mafioznik.xyz/dns-query",
-            true,
-            false,
-            true,
-            "https://dns.mafioznik.xyz/",
-            "ChatGPT, Discord, YouTube, Steam, Spotify, Instagram, Twitter/X",
-            {"103.27.157.38", "103.27.157.100", "45.95.233.23", "109.107.181.65"}
-        },
-        {
-            "shecan",
-            "Shecan DNS",
-            "Shecan.ir - Антисанкционный SmartDNS для разработчиков и сервисов",
-            "178.22.122.100",
-            "185.51.200.2",
-            "",
-            "",
-            "https://free.shecan.ir/dns-query",
-            true,
-            false,
-            true,
-            "https://shecan.ir/",
-            "Docker Hub, Android Dev, Oracle, NVIDIA, Gradle, Google Services, AMD",
-            {"178.22.122.100", "185.51.200.2"}
-        },
-        {
-            "controld",
-            "Control D (ControlID)",
-            "Control D - Anycast SmartDNS от Windscribe с защитой от трекеров и блокировок",
-            "76.76.2.0",
-            "76.76.10.0",
-            "2606:1a40::",
-            "2606:1a40:1::",
-            "https://freedns.controld.com/p0",
-            true,
-            false,
-            true,
-            "https://controld.com/",
-            "ChatGPT, Claude, стриминги, защита от трекеров и фишинга",
-            {"76.76.2.0", "76.76.10.0", "76.76.2.2", "76.76.10.2"}
-        },
-        {
-            "akile",
-            "Akile DNS (AKDNS)",
-            "AkileCloud SmartDNS - Разблокировка зарубежных стримингов и сервисов",
-            "66.66.66.66",
-            "108.160.138.51",
-            "",
-            "",
-            "https://dns.akile.ai/dns-query",
-            true,
-            false,
-            true,
-            "https://dns.akile.ai/",
-            "Netflix, Disney+, YouTube, ChatGPT, Spotify, TikTok (требуется привязка IP)",
-            {"66.66.66.66", "108.160.138.51"}
+            "https://dns.dagami.ru/",
+            "ChatGPT, Claude, Gemini, AI Studio, Copilot, Grok + AdBlock (только DoH)",
+            {"2.26.229.27"}
         },
         {
             "dns_ai",
             "DNS-AI (DoH)",
             "DNS-AI.ru - Шифрованный SmartDNS (DoH) для нейросетей без рекламы и телеметрии (Win11+)",
-            "194.87.196.13",
-            "45.151.102.219",
-            "2a00:b700:5::3:62",
-            "2a12:5940:d4ef::219",
-            "https://dns.dns-ai.ru/dns-query",
+            "104.21.82.125",
+            "172.67.157.232",
+            "2606:4700:3035::6815:527d",
+            "2606:4700:3030::ac43:9de8",
+            "https://cf.dns-ai.ru/dns-query",
             true,
             false,
             true,
             "https://dns-ai.ru/",
             "ChatGPT, OpenAI, Claude, Gemini, AI Studio, Copilot, Grok, Cursor + AdBlock (только DoH)",
-            {"194.87.196.13", "45.151.102.219"}
+            {"104.21.82.125", "172.67.157.232"}
+        },
+        {
+            "zapret",
+            "Zapret DNS (DoH)",
+            "Zapret DNS - Шифрованный SmartDNS (DoH, Нидерланды) для нейросетей и сервисов (Win11+)",
+            "188.114.96.11",
+            "188.114.97.11",
+            "2a06:98c1:3120::b",
+            "2a06:98c1:3121::b",
+            "https://dns.zapret.moe/dns-query",
+            true,
+            false,
+            true,
+            "",
+            "ChatGPT, Claude, Gemini, Discord, YouTube, Instagram, Twitter/X (только DoH)",
+            {"188.114.96.11", "188.114.97.11"}
         },
         {
             "cloudflare",
@@ -858,6 +868,39 @@ std::vector<DnsProfile> ConfigManager::get_default_presets() {
             {}
         }
     };
+}
+
+std::optional<DnsProfile> ConfigManager::get_default_preset_by_id(const std::string& id) {
+    if (id.empty()) {
+        return std::nullopt;
+    }
+    const auto presets = get_default_presets();
+    for (const auto& def : presets) {
+        if (def.id == id) {
+            return def;
+        }
+    }
+    return std::nullopt;
+}
+
+bool ConfigManager::reset_profile_ips_to_default(const std::string& id) {
+    const auto defOpt = get_default_preset_by_id(id);
+    if (!defOpt || defOpt->is_dhcp) {
+        return false;
+    }
+
+    std::lock_guard<std::mutex> lock(m_mutex);
+    for (auto& p : m_profiles) {
+        if (p.id == id) {
+            p.primary_ipv4 = defOpt->primary_ipv4;
+            p.secondary_ipv4 = defOpt->secondary_ipv4;
+            p.primary_ipv6 = defOpt->primary_ipv6;
+            p.secondary_ipv6 = defOpt->secondary_ipv6;
+            p.ip_pool = defOpt->ip_pool;
+            return true;
+        }
+    }
+    return false;
 }
 
 bool ConfigManager::save_to_file() {
@@ -1184,6 +1227,15 @@ bool ConfigManager::load_from_file() {
             return handle_corrupt_file(path);
         }
 
+        // Purge retired built-in profiles instead of converting them to custom profiles
+        auto retired_it = std::remove_if(loaded.begin(), loaded.end(), [](const DnsProfile& p) {
+            return is_retired_builtin_profile_id(p.id);
+        });
+        if (retired_it != loaded.end()) {
+            loaded.erase(retired_it, loaded.end());
+            migrated = true;
+        }
+
         const auto defaultPresets = get_default_presets();
         for (auto& p : loaded) {
             const DnsProfile* matched_def = nullptr;
@@ -1218,6 +1270,33 @@ bool ConfigManager::load_from_file() {
                         migrated = true;
                     }
                 } else {
+                    auto stale_ip_it = std::remove_if(p.ip_pool.begin(), p.ip_pool.end(), [&](const std::string& ip) {
+                        return is_retired_builtin_ip(p.id, ip);
+                    });
+                    if (stale_ip_it != p.ip_pool.end()) {
+                        p.ip_pool.erase(stale_ip_it, p.ip_pool.end());
+                        migrated = true;
+                    }
+
+                    if (is_retired_builtin_ip(p.id, p.primary_ipv4)) {
+                        p.primary_ipv4.clear();
+                        migrated = true;
+                    }
+                    bool secondary_was_retired = false;
+                    if (is_retired_builtin_ip(p.id, p.secondary_ipv4)) {
+                        p.secondary_ipv4.clear();
+                        secondary_was_retired = true;
+                        migrated = true;
+                    }
+
+                    if ((p.id == "bezmezhau" && p.primary_ipv4 == "181.215.40.49") ||
+                        (p.id == "geohide_us" && p.primary_ipv4 == "192.255.159.241")) {
+                        p.primary_ipv4 = def.primary_ipv4;
+                        p.secondary_ipv4 = def.secondary_ipv4;
+                        secondary_was_retired = false;
+                        migrated = true;
+                    }
+
                     for (const auto& def_ip : def.ip_pool) {
                         if (!def_ip.empty() &&
                             std::find(p.ip_pool.begin(), p.ip_pool.end(), def_ip) == p.ip_pool.end()) {
@@ -1237,8 +1316,9 @@ bool ConfigManager::load_from_file() {
                             p.secondary_ipv4 = def.secondary_ipv4;
                             migrated = true;
                         }
-                    } else if (!p.secondary_ipv4.empty()) {
-                        bool secondary_in_pool = (p.secondary_ipv4 != p.primary_ipv4) &&
+                    } else if (secondary_was_retired || !p.secondary_ipv4.empty()) {
+                        bool secondary_in_pool = !p.secondary_ipv4.empty() &&
+                            (p.secondary_ipv4 != p.primary_ipv4) &&
                             std::find(p.ip_pool.begin(), p.ip_pool.end(), p.secondary_ipv4) != p.ip_pool.end();
                         if (!secondary_in_pool) {
                             if (!def.secondary_ipv4.empty() && def.secondary_ipv4 != p.primary_ipv4) {

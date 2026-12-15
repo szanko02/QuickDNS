@@ -405,285 +405,229 @@ void SmartDnsDialog::stop_verify_worker() {
 }
 
 void SmartDnsDialog::populate_smartdns_data(const std::vector<DnsProfile>& profiles) {
-    // 1. GeoHide DNS
+    // 1. Перевал DNS
+    {
+        SmartDnsEntry e;
+        e.profile_id = "pereval";
+        e.name = L"Перевал DNS";
+        e.website_url = L"https://pereval.top/";
+        e.primary_ipv4 = L"153.80.200.170";
+        e.secondary_ipv4 = L"";
+        e.doh_template = L"https://free.pereval.top/dns-query";
+        e.location = L"Германия";
+        e.description = L"Перевал DNS - Бесплатный SmartDNS для ChatGPT, Claude, Gemini и IDE (Германия)";
+        e.categories = {
+            { L"Нейросети и AI", { L"ChatGPT", L"Claude", L"Gemini", L"AI Studio", L"Copilot", L"Grok" } },
+            { L"Разработка и IDE", { L"Cursor", L"JetBrains" } }
+        };
+        e.is_active = (e.profile_id == m_currentActiveId);
+        m_allEntries.push_back(std::move(e));
+    }
+
+    // 2. WL DNS (WLRus)
+    {
+        SmartDnsEntry e;
+        e.profile_id = "wlrus";
+        e.name = L"WL DNS (WLRus)";
+        e.website_url = L"https://site.dns.wlrus.cfd/";
+        e.primary_ipv4 = L"95.85.240.254";
+        e.secondary_ipv4 = L"138.124.254.134";
+        e.doh_template = L"https://dns.wlrus.cfd/dns-query";
+        e.location = L"Нидерланды";
+        e.description = L"WL DNS - Быстрый SmartDNS (Нидерланды) для нейросетей, стримингов и разработки";
+        e.categories = {
+            { L"Нейросети и AI", { L"ChatGPT", L"Claude", L"Gemini", L"Copilot", L"Grok" } },
+            { L"Медиа и сервисы", { L"Spotify", L"Netflix", L"Figma", L"JetBrains", L"Xbox" } }
+        };
+        e.is_active = (e.profile_id == m_currentActiveId);
+        m_allEntries.push_back(std::move(e));
+    }
+
+    // 3. WebShift DNS
+    {
+        SmartDnsEntry e;
+        e.profile_id = "webshift";
+        e.name = L"WebShift DNS";
+        e.website_url = L"https://dns.webshiftvpn.ru/";
+        e.primary_ipv4 = L"31.31.207.68";
+        e.secondary_ipv4 = L"";
+        e.doh_template = L"https://dns.webshiftvpn.ru/dns-query";
+        e.location = L"Нидерланды";
+        e.description = L"WebShift DNS - Быстрый SmartDNS (Нидерланды) для ChatGPT, Claude, Gemini и Xbox";
+        e.categories = {
+            { L"Нейросети и AI", { L"ChatGPT", L"Claude", L"Gemini", L"Copilot", L"Grok" } },
+            { L"Игры и сервисы", { L"Xbox Live" } }
+        };
+        e.is_active = (e.profile_id == m_currentActiveId);
+        m_allEntries.push_back(std::move(e));
+    }
+
+    // 4. GeoHide DNS
     {
         SmartDnsEntry e;
         e.profile_id = "geohide";
         e.name = L"GeoHide DNS";
-        e.website_url = L"https://geohide.ru/";
-        e.primary_ipv4 = L"193.233.112.67";
-        e.secondary_ipv4 = L"193.233.112.88";
+        e.website_url = L"https://github.com/Internet-Helper/GeoHideDNS";
+        e.primary_ipv4 = L"143.20.64.192";
+        e.secondary_ipv4 = L"37.221.93.128";
         e.doh_template = L"https://dns.geohide.ru/dns-query";
-        e.location = L"Россия / Anycast";
-        e.description = L"Российский SmartDNS для обхода географических ограничений нейросетей и веб-сервисов";
+        e.location = L"Европа (Multi)";
+        e.description = L"GeoHide DNS - Обход региональных и географических ограничений для нейросетей";
         e.categories = {
-            { L"Нейросети и AI", { L"ChatGPT", L"Claude", L"Gemini", L"Grok", L"Groq", L"Cursor AI", L"DeepL", L"ElevenLabs", L"Trae.ai", L"Windsurf", L"Coze", L"Perplexity" } },
-            { L"Медиа и стриминг", { L"Spotify", L"Netflix", L"Deezer", L"SoundCloud", L"Tidal", L"BBC iPlayer" } },
-            { L"Работа и ПО", { L"Notion", L"Canva", L"Autodesk", L"JetBrains", L"Docker Hub", L"Figma", L"Atlassian", L"Miro" } },
-            { L"IT и вендоры", { L"Microsoft (Copilot, Xbox)", L"Intel", L"AMD", L"Nvidia", L"Dell", L"ASUS", L"Epic Games" } },
-            { L"Соцсети и сайты", { L"Discord", L"LinkedIn", L"Medium", L"Badoo", L"Tinder", L"RuTracker" } }
+            { L"Нейросети и AI", { L"ChatGPT", L"Claude", L"Gemini", L"Copilot", L"Grok", L"Cursor", L"DeepL" } },
+            { L"Работа и медиа", { L"Spotify", L"Notion", L"JetBrains" } }
         };
         e.is_active = (e.profile_id == m_currentActiveId);
         m_allEntries.push_back(std::move(e));
     }
 
-    // 2. Comss.one DNS
+    // 5. GeoHide EU (Европа)
     {
         SmartDnsEntry e;
-        e.profile_id = "comss";
-        e.name = L"Comss.one DNS";
-        e.website_url = L"https://dns.comss.one/";
-        e.primary_ipv4 = L"83.220.169.155";
-        e.secondary_ipv4 = L"212.109.195.93";
-        e.doh_template = L"https://dns.comss.one/dns-query";
-        e.location = L"Россия / Нидерланды";
-        e.description = L"Популярный SmartDNS от портала Comss с защитой от рекламы, трекеров и разблокировкой зарубежных сайтов";
+        e.profile_id = "geohide_eu";
+        e.name = L"GeoHide EU (Европа)";
+        e.website_url = L"https://github.com/Internet-Helper/GeoHideDNS";
+        e.primary_ipv4 = L"37.221.93.128";
+        e.secondary_ipv4 = L"45.131.64.204";
+        e.doh_template = L"https://eu.geohide.ru/dns-query";
+        e.location = L"Нидерланды / Германия";
+        e.description = L"GeoHide DNS - Европейские серверы (Нидерланды / Германия) для обхода блокировок";
         e.categories = {
-            { L"Нейросети и AI", { L"ChatGPT", L"Microsoft Copilot", L"Claude AI", L"Perplexity", L"Midjourney" } },
-            { L"Медиа и музыка", { L"Spotify", L"Deezer", L"YouTube Music", L"Tidal" } },
-            { L"Соцсети и связь", { L"Instagram", L"X (Twitter)", L"Facebook", L"LinkedIn", L"Discord" } },
-            { L"Работа и инструменты", { L"Canva", L"Notion", L"Adobe Creative Cloud", L"Intel", L"AMD", L"Dell", L"ASUS", L"AdGuard" } },
-            { L"Безопасность", { L"Антиреклама (AdBlock)", L"Антитрекинг", L"Блокировка фишинга" } }
+            { L"Нейросети и AI", { L"ChatGPT", L"Claude", L"Gemini", L"Copilot", L"Grok", L"Cursor" } },
+            { L"Работа и медиа", { L"Spotify", L"Canva", L"Notion", L"JetBrains" } }
         };
         e.is_active = (e.profile_id == m_currentActiveId);
         m_allEntries.push_back(std::move(e));
     }
 
-    // 3. Zapret DNS
+    // 6. GeoHide US (США)
     {
         SmartDnsEntry e;
-        e.profile_id = "zapret";
-        e.name = L"Zapret DNS";
-        e.website_url = L"https://zapret.moe/";
-        e.primary_ipv4 = L"83.217.211.149";
-        e.secondary_ipv4 = L"";
-        e.doh_template = L"https://dns.zapret.moe/dns-query";
-        e.location = L"Нидерланды (Zapret)";
-        e.description = L"Независимый DNS от создателей проекта Zapret для прямого доступа к заблокированным сервисам и нейросетям";
+        e.profile_id = "geohide_us";
+        e.name = L"GeoHide US (США)";
+        e.website_url = L"https://github.com/Internet-Helper/GeoHideDNS";
+        e.primary_ipv4 = L"192.255.159.240";
+        e.secondary_ipv4 = L"107.175.76.134";
+        e.doh_template = L"https://us.geohide.ru/dns-query";
+        e.location = L"США";
+        e.description = L"GeoHide DNS - Североамериканские серверы для нейросетей и сервисов США";
         e.categories = {
-            { L"Связь и медиа", { L"Discord", L"YouTube", L"Twitch", L"X (Twitter)", L"Instagram", L"Facebook", L"Reddit" } },
-            { L"Нейросети и AI", { L"ChatGPT", L"OpenAI API", L"Anthropic Claude" } },
-            { L"Ресурсы и трекеры", { L"RuTracker", L"NoName Club", L"Зарубежные библиотеки", L"Независимые СМИ" } }
+            { L"Нейросети и AI", { L"ChatGPT", L"Claude", L"Gemini", L"Copilot", L"Grok", L"Cursor" } },
+            { L"Работа и медиа", { L"Spotify", L"Notion" } }
         };
         e.is_active = (e.profile_id == m_currentActiveId);
         m_allEntries.push_back(std::move(e));
     }
 
-    // 4. Без межаў DNS
+    // 7. Без межаў DNS
     {
         SmartDnsEntry e;
         e.profile_id = "bezmezhau";
         e.name = L"Без межаў DNS";
         e.website_url = L"https://bezmezhau.com/";
-        e.primary_ipv4 = L"181.215.40.49";
-        e.secondary_ipv4 = L"143.20.64.55";
+        e.primary_ipv4 = L"143.20.64.55";
+        e.secondary_ipv4 = L"31.58.216.201";
         e.doh_template = L"https://dns.bezmezhau.com/dns-query";
-        e.location = L"Финляндия / Германия";
-        e.description = L"Свободный независимый SmartDNS без цензуры со встроенной фильтрацией баннеров и рекламы";
+        e.location = L"Европа";
+        e.description = L"Без межаў DNS - Независимый SmartDNS для доступа к нейросетям и сервисам";
         e.categories = {
-            { L"Нейросети и AI", { L"ChatGPT", L"Anthropic Claude", L"Microsoft Copilot" } },
-            { L"Медиа и соцсети", { L"YouTube", L"Discord", L"Spotify", L"X (Twitter)", L"Instagram", L"Reddit", L"TikTok", L"Twitch", L"Netflix" } },
-            { L"Защита", { L"Блокировка рекламы", L"Защита от слежки и трекеров" } }
+            { L"Нейросети и AI", { L"ChatGPT", L"Claude", L"Gemini", L"Copilot" } },
+            { L"Медиа и соцсети", { L"YouTube", L"Discord", L"Spotify", L"Instagram", L"Twitter/X" } }
         };
         e.is_active = (e.profile_id == m_currentActiveId);
         m_allEntries.push_back(std::move(e));
     }
 
-    // 4b. Без межаў DNS (РФ)
+    // 8. Без межаў DNS (РФ)
     {
         SmartDnsEntry e;
         e.profile_id = "bezmezhau_ru";
         e.name = L"Без межаў DNS (РФ)";
         e.website_url = L"https://bezmezhau.com/";
-        e.primary_ipv4 = L"185.236.10.189";
-        e.secondary_ipv4 = L"31.58.216.201";
+        e.primary_ipv4 = L"178.18.158.197";
+        e.secondary_ipv4 = L"185.236.10.189";
         e.doh_template = L"https://sync.bezmezhau.com/dns-query";
-        e.location = L"РФ / Европа";
-        e.description = L"Выделенный сервер Без межаў для пользователей из России (sync.bezmezhau.com)";
-        e.categories = {
-            { L"Нейросети и AI", { L"ChatGPT", L"Anthropic Claude", L"Microsoft Copilot" } },
-            { L"Медиа и соцсети", { L"YouTube", L"Discord", L"Spotify", L"X (Twitter)", L"Instagram", L"Reddit", L"TikTok", L"Twitch", L"Netflix" } },
-            { L"Защита", { L"Блокировка рекламы", L"Защита от слежки и трекеров" } }
-        };
-        e.is_active = (e.profile_id == m_currentActiveId);
-        m_allEntries.push_back(std::move(e));
-    }
-
-    // 5. Malw.link DNS
-    {
-        SmartDnsEntry e;
-        e.profile_id = "malw";
-        e.name = L"Malw.link DNS";
-        e.website_url = L"https://info.dns.malw.link/";
-        e.primary_ipv4 = L"179.254.166.171";
-        e.secondary_ipv4 = L"164.5.224.81";
-        e.doh_template = L"https://dns.malw.link/dns-query";
-        e.location = L"Германия / Нидерланды";
-        e.description = L"DNS-сервер с открытой политикой фильтрации, разблокировкой ресурсов и антифишингом";
-        e.categories = {
-            { L"Нейросети и AI", { L"ChatGPT", L"Google Gemini", L"Anthropic Claude" } },
-            { L"Медиа и соцсети", { L"Spotify", L"Discord", L"Instagram", L"Facebook", L"X (Twitter)", L"TikTok", L"Reddit", L"Twitch" } },
-            { L"Инструменты", { L"Notion", L"Canva", L"RuTracker", L"Торрент-трекеры" } },
-            { L"Защита", { L"AdBlock", L"Антифишинг", L"Приватность" } }
-        };
-        e.is_active = (e.profile_id == m_currentActiveId);
-        m_allEntries.push_back(std::move(e));
-    }
-
-    // 6. GeoHide EU
-    {
-        SmartDnsEntry e;
-        e.profile_id = "geohide_eu";
-        e.name = L"GeoHide EU (Европа)";
-        e.website_url = L"https://geohide.ru/";
-        e.primary_ipv4 = L"45.13.237.213";
-        e.secondary_ipv4 = L"5.175.161.3";
-        e.doh_template = L"https://eu.geohide.ru/dns-query";
-        e.location = L"Нидерланды / Германия";
-        e.description = L"Европейские ноды GeoHide для разблокировки ChatGPT, Claude, Gemini, Spotify, Canva и Notion";
-        e.categories = {
-            { L"Нейросети и AI", { L"ChatGPT", L"Claude", L"Gemini", L"Grok", L"Cursor AI", L"DeepL" } },
-            { L"Медиа и стриминг", { L"Spotify", L"Netflix", L"Deezer", L"SoundCloud", L"Tidal" } },
-            { L"Работа и ПО", { L"Notion", L"Canva", L"Autodesk", L"JetBrains", L"Docker Hub" } }
-        };
-        e.is_active = (e.profile_id == m_currentActiveId);
-        m_allEntries.push_back(std::move(e));
-    }
-
-    // 7. GeoHide US
-    {
-        SmartDnsEntry e;
-        e.profile_id = "geohide_us";
-        e.name = L"GeoHide US (США)";
-        e.website_url = L"https://geohide.ru/";
-        e.primary_ipv4 = L"192.255.159.241";
-        e.secondary_ipv4 = L"192.3.233.253";
-        e.doh_template = L"https://us.geohide.ru/dns-query";
-        e.location = L"США / Северная Америка";
-        e.description = L"Североамериканские ноды GeoHide для доступа к сервисам США, ChatGPT, Claude и американским медиа";
-        e.categories = {
-            { L"Нейросети и AI", { L"ChatGPT", L"Claude", L"Gemini", L"Copilot", L"Grok", L"Perplexity" } },
-            { L"Медиа и стриминг", { L"Netflix US", L"Hulu", L"HBO Max", L"Spotify", L"YouTube" } },
-            { L"Работа и ПО", { L"Notion", L"Canva", L"Figma", L"Docker Hub" } }
-        };
-        e.is_active = (e.profile_id == m_currentActiveId);
-        m_allEntries.push_back(std::move(e));
-    }
-
-    // 8. Astracat DNS
-    {
-        SmartDnsEntry e;
-        e.profile_id = "astracat";
-        e.name = L"Astracat DNS";
-        e.website_url = L"https://astracat.ru/";
-        e.primary_ipv4 = L"135.106.217.200";
-        e.secondary_ipv4 = L"185.139.69.24";
-        e.doh_template = L"https://dns.astracat.ru/dns-query";
         e.location = L"Россия / Европа";
-        e.description = L"Быстрый SmartDNS для обхода блокировок нейросетей, Discord, голосовых каналов и YouTube";
+        e.description = L"Без межаў DNS (РФ) - Выделенный узел SmartDNS для пользователей из России";
         e.categories = {
-            { L"Нейросети и AI", { L"ChatGPT", L"Claude", L"Gemini", L"Perplexity" } },
-            { L"Медиа и соцсети", { L"Discord", L"YouTube", L"Spotify", L"Twitter/X", L"Instagram" } },
-            { L"Сервисы", { L"Notion", L"Twitch", L"Reddit", L"RuTracker" } }
-        };
-        e.is_active = (e.profile_id == m_currentActiveId);
-        m_allEntries.push_back(std::move(e));
-    }
-
-    // 9. Mafioznik DNS
-    {
-        SmartDnsEntry e;
-        e.profile_id = "mafioznik";
-        e.name = L"Mafioznik DNS";
-        e.website_url = L"https://dns.mafioznik.xyz/";
-        e.primary_ipv4 = L"103.27.157.38";
-        e.secondary_ipv4 = L"103.27.157.100";
-        e.doh_template = L"https://dns.mafioznik.xyz/dns-query";
-        e.location = L"Сингапур / Anycast";
-        e.description = L"Популярный комьюнити SmartDNS для разблокировки Discord, YouTube, Steam и нейросетей";
-        e.categories = {
-            { L"Игры и связь", { L"Discord (войс и медиа)", L"Steam Community", L"Twitch" } },
-            { L"Нейросети и AI", { L"ChatGPT", L"Claude", L"Microsoft Copilot" } },
-            { L"Медиа", { L"YouTube", L"Spotify", L"Instagram", L"Twitter/X" } }
-        };
-        e.is_active = (e.profile_id == m_currentActiveId);
-        m_allEntries.push_back(std::move(e));
-    }
-
-    // 10. Shecan DNS
-    {
-        SmartDnsEntry e;
-        e.profile_id = "shecan";
-        e.name = L"Shecan DNS";
-        e.website_url = L"https://shecan.ir/";
-        e.primary_ipv4 = L"178.22.122.100";
-        e.secondary_ipv4 = L"185.51.200.2";
-        e.doh_template = L"https://free.shecan.ir/dns-query";
-        e.location = L"Anycast / Ближний Восток";
-        e.description = L"Специализированный антисанкционный SmartDNS для разблокировки IT-сервисов, вендоров и репозиториев";
-        e.categories = {
-            { L"IT и разработка", { L"Docker Hub", L"Android Developers", L"Gradle", L"Oracle", L"GitLab" } },
-            { L"Вендоры и драйверы", { L"NVIDIA", L"AMD", L"Intel", L"Dell", L"VMware" } },
-            { L"Сервисы", { L"Google Services", L"Spotify", L"Adobe" } }
-        };
-        e.is_active = (e.profile_id == m_currentActiveId);
-        m_allEntries.push_back(std::move(e));
-    }
-
-    // 11. Control D (ControlID)
-    {
-        SmartDnsEntry e;
-        e.profile_id = "controld";
-        e.name = L"Control D (ControlID)";
-        e.website_url = L"https://controld.com/";
-        e.primary_ipv4 = L"76.76.2.0";
-        e.secondary_ipv4 = L"76.76.10.0";
-        e.doh_template = L"https://freedns.controld.com/p0";
-        e.location = L"Глобальный Anycast (100+ локаций)";
-        e.description = L"Глобальный Anycast SmartDNS от Windscribe с фильтрацией рекламы, трекеров и разблокировкой сервисов";
-        e.categories = {
-            { L"Приватность и защита", { L"Блокировка рекламы", L"Антитрекинг", L"Защита от вредоносных доменов" } },
             { L"Нейросети и AI", { L"ChatGPT", L"Claude", L"Gemini", L"Copilot" } },
-            { L"Медиа", { L"YouTube", L"Twitch", L"Reddit", L"Discord" } }
+            { L"Медиа и соцсети", { L"YouTube", L"Discord", L"Spotify", L"Instagram", L"Twitter/X" } }
         };
         e.is_active = (e.profile_id == m_currentActiveId);
         m_allEntries.push_back(std::move(e));
     }
 
-    // 12. Akile DNS (AKDNS)
+    // 9. MagicDNS (DoH)
     {
         SmartDnsEntry e;
-        e.profile_id = "akile";
-        e.name = L"Akile DNS (AKDNS)";
-        e.website_url = L"https://dns.akile.ai/";
-        e.primary_ipv4 = L"66.66.66.66";
-        e.secondary_ipv4 = L"108.160.138.51";
-        e.doh_template = L"https://dns.akile.ai/dns-query";
-        e.location = L"Гонконг / Anycast";
-        e.description = L"SmartDNS сервис для разблокировки зарубежного стриминга и нейросетей (требуется привязка IP в консоли)";
+        e.profile_id = "magicdns";
+        e.name = L"MagicDNS (DoH)";
+        e.website_url = L"https://magicdns.ru/";
+        e.primary_ipv4 = L"109.120.187.249";
+        e.secondary_ipv4 = L"217.144.190.216";
+        e.doh_template = L"https://dns.magicdns.ru/dns-query";
+        e.location = L"Финляндия / Германия (Win11+)";
+        e.description = L"MagicDNS - Шифрованный SmartDNS (DoH) с AdBlock для ChatGPT, Claude, Gemini и Grok (Win11+)";
         e.categories = {
-            { L"Стриминг", { L"Netflix", L"Disney+", L"YouTube Premium", L"Spotify" } },
-            { L"Нейросети", { L"ChatGPT", L"Claude", L"Gemini" } },
-            { L"Соцсети", { L"TikTok", L"Twitter/X", L"Instagram" } }
+            { L"Нейросети и AI", { L"ChatGPT", L"Claude", L"Gemini", L"AI Studio", L"Copilot", L"Grok" } },
+            { L"Защита", { L"AdBlock", L"Только DoH" } }
         };
         e.is_active = (e.profile_id == m_currentActiveId);
         m_allEntries.push_back(std::move(e));
     }
 
-    // 13. DNS-AI (DoH)
+    // 10. Lunemi DNS (DoH)
+    {
+        SmartDnsEntry e;
+        e.profile_id = "lunemi";
+        e.name = L"Lunemi DNS (DoH)";
+        e.website_url = L"https://dns.dagami.ru/";
+        e.primary_ipv4 = L"2.26.229.27";
+        e.secondary_ipv4 = L"";
+        e.doh_template = L"https://lunemi.ru/dns-query";
+        e.location = L"Германия (Win11+)";
+        e.description = L"Lunemi DNS - Шифрованный SmartDNS (DoH, Германия) с AdBlock для нейросетей (Win11+)";
+        e.categories = {
+            { L"Нейросети и AI", { L"ChatGPT", L"Claude", L"Gemini", L"AI Studio", L"Copilot", L"Grok" } },
+            { L"Защита", { L"AdBlock", L"Только DoH" } }
+        };
+        e.is_active = (e.profile_id == m_currentActiveId);
+        m_allEntries.push_back(std::move(e));
+    }
+
+    // 11. DNS-AI (DoH)
     {
         SmartDnsEntry e;
         e.profile_id = "dns_ai";
         e.name = L"DNS-AI (DoH)";
         e.website_url = L"https://dns-ai.ru/";
-        e.primary_ipv4 = L"194.87.196.13";
-        e.secondary_ipv4 = L"45.151.102.219";
-        e.doh_template = L"https://dns.dns-ai.ru/dns-query";
-        e.location = L"Россия / Европа (только DoH)";
-        e.description = L"Шифрованный SmartDNS (только DoH/DoT, порт 53 закрыт) для нейросетей без рекламы, трекеров и телеметрии (Windows 11+)";
+        e.primary_ipv4 = L"104.21.82.125";
+        e.secondary_ipv4 = L"172.67.157.232";
+        e.doh_template = L"https://cf.dns-ai.ru/dns-query";
+        e.location = L"Cloudflare / Европа (Win11+)";
+        e.description = L"DNS-AI.ru - Шифрованный SmartDNS (DoH) для нейросетей без рекламы и телеметрии (Win11+)";
         e.categories = {
-            { L"Нейросети и AI", { L"ChatGPT", L"OpenAI API", L"Claude", L"Gemini", L"Google AI Studio", L"Microsoft Copilot", L"Grok", L"Cursor AI" } },
-            { L"Защита и приватность", { L"Только шифрованный DoH (HTTP/2)", L"AdBlock (600k+ фильтров)", L"Антитрекинг и защита от малвари" } }
+            { L"Нейросети и AI", { L"ChatGPT", L"OpenAI", L"Claude", L"Gemini", L"AI Studio", L"Copilot", L"Grok", L"Cursor" } },
+            { L"Защита", { L"AdBlock", L"Только DoH" } }
+        };
+        e.is_active = (e.profile_id == m_currentActiveId);
+        m_allEntries.push_back(std::move(e));
+    }
+
+    // 12. Zapret DNS (DoH)
+    {
+        SmartDnsEntry e;
+        e.profile_id = "zapret";
+        e.name = L"Zapret DNS (DoH)";
+        e.website_url = L"";
+        e.primary_ipv4 = L"188.114.96.11";
+        e.secondary_ipv4 = L"188.114.97.11";
+        e.doh_template = L"https://dns.zapret.moe/dns-query";
+        e.location = L"Нидерланды (Win11+)";
+        e.description = L"Zapret DNS - Шифрованный SmartDNS (DoH, Нидерланды) для нейросетей и сервисов (Win11+)";
+        e.categories = {
+            { L"Нейросети и AI", { L"ChatGPT", L"Claude", L"Gemini" } },
+            { L"Медиа и соцсети", { L"Discord", L"YouTube", L"Instagram", L"Twitter/X" } }
         };
         e.is_active = (e.profile_id == m_currentActiveId);
         m_allEntries.push_back(std::move(e));
@@ -1551,6 +1495,32 @@ void SmartDnsDialog::on_pick_ip_from_pool() {
         AppendMenuW(hMenu, flags, IDM_POOL_PRIMARY_BASE + i, label.c_str());
     }
 
+    const auto defOpt = ConfigManager::get_default_preset_by_id(entry.profile_id);
+    if (defOpt && !defOpt->is_dhcp && !defOpt->primary_ipv4.empty()) {
+        std::wstring defPriWide = utf8_to_wide(defOpt->primary_ipv4);
+        std::wstring defSecWide = utf8_to_wide(defOpt->secondary_ipv4);
+        std::wstring defLabel = L"По умолчанию (" + defPriWide;
+        if (!defSecWide.empty()) {
+            defLabel += L", " + defSecWide;
+        }
+        defLabel += L")";
+
+        bool isDefaultPool = (entry.ip_pool.size() == defOpt->ip_pool.size());
+        if (isDefaultPool) {
+            for (size_t i = 0; i < defOpt->ip_pool.size(); ++i) {
+                if (wide_to_utf8(entry.ip_pool[i]) != defOpt->ip_pool[i]) {
+                    isDefaultPool = false;
+                    break;
+                }
+            }
+        }
+        const bool isDefaultIps = (entry.primary_ipv4 == defPriWide &&
+                                   entry.secondary_ipv4 == defSecWide &&
+                                   isDefaultPool);
+        AppendMenuW(hMenu, MF_SEPARATOR, 0, nullptr);
+        AppendMenuW(hMenu, MF_STRING | (isDefaultIps ? MF_CHECKED : 0), IDM_POOL_RESET_DEFAULT, defLabel.c_str());
+    }
+
     POINT pt = {};
     RECT rcBtn = {};
     if (m_hBtnPickIp && GetWindowRect(m_hBtnPickIp, &rcBtn)) {
@@ -1564,6 +1534,7 @@ void SmartDnsDialog::on_pick_ip_from_pool() {
     DestroyMenu(hMenu);
 
     bool updated = false;
+    bool resetToDefault = false;
     if (cmd >= IDM_POOL_PRIMARY_BASE && cmd < IDM_POOL_PRIMARY_BASE + static_cast<int>(maxItems)) {
         size_t idx = static_cast<size_t>(cmd - IDM_POOL_PRIMARY_BASE);
         std::wstring prevPri = entry.primary_ipv4;
@@ -1578,6 +1549,15 @@ void SmartDnsDialog::on_pick_ip_from_pool() {
         updated = true;
     } else if (cmd == IDM_POOL_SECONDARY_NONE) {
         entry.secondary_ipv4 = L"";
+        updated = true;
+    } else if (cmd == IDM_POOL_RESET_DEFAULT && defOpt && !defOpt->is_dhcp && !defOpt->primary_ipv4.empty()) {
+        entry.primary_ipv4 = utf8_to_wide(defOpt->primary_ipv4);
+        entry.secondary_ipv4 = utf8_to_wide(defOpt->secondary_ipv4);
+        entry.ip_pool.clear();
+        for (const auto& ip : defOpt->ip_pool) {
+            ensureInPool(utf8_to_wide(ip));
+        }
+        resetToDefault = true;
         updated = true;
     }
 
@@ -1596,25 +1576,30 @@ void SmartDnsDialog::on_pick_ip_from_pool() {
         }
 
         if (m_pConfig) {
-            auto optProf = m_pConfig->get_profile_by_id(entry.profile_id);
-            if (optProf) {
-                DnsProfile p = *optProf;
-                p.primary_ipv4 = newPriUtf8;
-                p.secondary_ipv4 = newSecUtf8;
-                p.ip_pool.clear();
-                for (const auto& wIp : entry.ip_pool) {
-                    std::string ipUtf8 = wide_to_utf8(wIp);
-                    if (!ipUtf8.empty() && std::find(p.ip_pool.begin(), p.ip_pool.end(), ipUtf8) == p.ip_pool.end()) {
-                        p.ip_pool.push_back(std::move(ipUtf8));
-                    }
-                }
-                m_pConfig->update_profile(p);
+            if (resetToDefault) {
+                m_pConfig->reset_profile_ips_to_default(entry.profile_id);
                 m_pConfig->save_to_file();
+            } else {
+                auto optProf = m_pConfig->get_profile_by_id(entry.profile_id);
+                if (optProf) {
+                    DnsProfile p = *optProf;
+                    p.primary_ipv4 = newPriUtf8;
+                    p.secondary_ipv4 = newSecUtf8;
+                    p.ip_pool.clear();
+                    for (const auto& wIp : entry.ip_pool) {
+                        std::string ipUtf8 = wide_to_utf8(wIp);
+                        if (!ipUtf8.empty() && std::find(p.ip_pool.begin(), p.ip_pool.end(), ipUtf8) == p.ip_pool.end()) {
+                            p.ip_pool.push_back(std::move(ipUtf8));
+                        }
+                    }
+                    m_pConfig->update_profile(p);
+                    m_pConfig->save_to_file();
+                }
             }
         }
 
-        m_statusText = entry.name + L" \u00B7 выбран IP " + entry.primary_ipv4 +
-                       (entry.secondary_ipv4.empty() ? L"" : (L", " + entry.secondary_ipv4));
+        m_statusText = entry.name + (resetToDefault ? L" \u00B7 сброшены IP по умолчанию: " : L" \u00B7 выбран IP ") +
+                       entry.primary_ipv4 + (entry.secondary_ipv4.empty() ? L"" : (L", " + entry.secondary_ipv4));
         recalculate_item_layouts();
         if (m_hListWnd) InvalidateRect(m_hListWnd, nullptr, TRUE);
         InvalidateRect(m_hWnd, nullptr, FALSE);
