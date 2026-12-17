@@ -15,8 +15,8 @@
 Окружение forum-4pda должно разрешать развёртывание только из ветки main. Скрипт входа проверяет это ограничение. Для первичной настройки или продления сессии на ПК нужны Chrome, Python 3.12 x64 и авторизованный GitHub CLI с правами управления окружением. Из корня репозитория в PowerShell выполните
 
 ```powershell
-python -m pip install --only-binary=":all:" --require-hashes -r scripts/requirements-4pda.txt
-python scripts/login_4pda.py
+python -m pip install --only-binary=":all:" --require-hashes -r .github/automation/4pda/requirements.txt
+python .github/automation/4pda/login_4pda.py
 ```
 
 В отдельном окне Chrome войдите на сайт и вернитесь к теме QuickDNS. Когда появится кнопка редактирования первого сообщения, окно закроется. Скрипт передаёт сеанс из этого временного профиля через стандартный ввод gh secret set в FORUM_SESSION. Сессия даёт права вашей учётной записи, поэтому проверяйте изменения в main, в том числе в других workflow. Не публикуйте cookies и не включайте отладочное логирование. Для отключения остановите workflow и удалите секрет из окружения, затем завершите соответствующий сеанс на форуме.

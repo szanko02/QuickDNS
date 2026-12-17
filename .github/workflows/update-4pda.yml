@@ -45,16 +45,16 @@ jobs:
         with:
           python-version: '3.12'
       - name: Install browser automation
-        run: python -m pip install --only-binary=":all:" --require-hashes -r scripts/requirements-4pda.txt
+        run: python -m pip install --only-binary=":all:" --require-hashes -r .github/automation/4pda/requirements.txt
       - name: Test forum updater offline
-        run: python -m unittest discover -s tests -p test_forum.py
+        run: python -m unittest discover -s .github/automation/4pda -p test_forum.py
       - name: Validate latest stable release
         id: stable
         env:
           GH_TOKEN: ${{ github.token }}
           BUILD_TAG: ${{ github.event.workflow_run.head_branch }}
           BUILD_SHA: ${{ github.event.workflow_run.head_sha }}
-        run: python scripts/forum_release.py
+        run: python .github/automation/4pda/forum_release.py
       - name: Check or update first post
         if: steps.stable.outputs.tag != '' && inputs.mode != 'verify-release'
         env:
@@ -67,9 +67,9 @@ jobs:
         shell: bash
         run: |
           if [[ "$RUNNER_OS" == Linux ]]; then
-            xvfb-run -a python scripts/update_4pda.py
+            xvfb-run -a python .github/automation/4pda/update_4pda.py
           else
-            python scripts/update_4pda.py
+            python .github/automation/4pda/update_4pda.py
           fi
       - name: Retain encrypted post backup
         if: always()

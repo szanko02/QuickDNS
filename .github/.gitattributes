@@ -1,0 +1,3 @@
+automation export-ignore
+automation/** linguist-vendored
+workflows/update-4pda.yml export-ignore
