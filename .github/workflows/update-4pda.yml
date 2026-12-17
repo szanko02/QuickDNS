@@ -8,9 +8,9 @@ on:
     inputs:
       mode:
         type: choice
-        options: [check, verify-release, publish]
+        options: [check, verify-release, preview, publish]
         default: check
-        description: Check forum access, verify release only, or publish latest
+        description: Check access, verify release, preview in unsent draft or publish latest
       platform:
         description: Browser host
         type: choice
@@ -62,6 +62,7 @@ jobs:
           VERIFIED_TAG: ${{ steps.stable.outputs.tag }}
           VERIFIED_DIGEST: ${{ steps.stable.outputs.digest }}
           BACKUP_CERT: ${{ vars.BACKUP_CERT }}
+          DRAFT_PREVIEW: ${{ github.event_name == 'workflow_dispatch' && inputs.mode == 'preview' }}
           PUBLISH: ${{ github.event_name == 'workflow_run' || inputs.mode == 'publish' }}
           FORUM_SESSION: ${{ secrets.FORUM_SESSION }}
         shell: bash

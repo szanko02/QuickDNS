@@ -27,6 +27,7 @@ def progress(message):
 def safe_url(url):
     parsed = urlsplit(url)
     require(parsed.scheme == "https" and parsed.netloc == "4pda.to", "Unexpected forum origin")
+    return parse_qs(parsed.query)
 
 
 def status(page, response):
@@ -100,14 +101,101 @@ def save(page, expected):
     published(page, EXE.search(expected)[1], VERSION.search(expected)[1])
 
 
+EXE_ROWS = '.forum-attach-file[data-forum-attach-file-ext="exe"]'
+DRAFT = "https://4pda.to/forum/index.php?act=zfw&f=1197"
+
+
+def upload_exe(page, binary, old=None):
+    page.locator('input[type="file"][multiple]').set_input_files(str(binary))
+    selector = EXE_ROWS + (f':not([data-forum-attach-file-id="{old}"])' if old else '')
+    new_row = page.locator(selector)
+    new_row.locator('.file-item [title="QuickDNS.exe"]').first.wait_for(state="visible", timeout=60000)
+    new = new_row.get_attribute("data-forum-attach-file-id") or ""
+    require(new.isdigit() and int(new) > 0 and new != old and (not old or row(page, old).count() == 1),
+            "Could not identify new upload")
+    return new
+
+
+def remove_attachment(page, item):
+    def confirm(dialog):
+        if dialog.type == "confirm" and "удал" in dialog.message.lower():
+            dialog.accept()
+        else:
+            dialog.dismiss()
+
+    page.on("dialog", confirm)
+    try:
+        item.get_by_role("button", name="Удалить прикреплённый файл").click()
+    finally:
+        page.remove_listener("dialog", confirm)
+
+
+def draft_form(page):
+    query = safe_url(page.url)
+    require(query.get("act") == ["zfw"] and query.get("f") == ["1197"]
+            and not {"p", "t", "showtopic"}.intersection(query), "Not a new-topic draft")
+    return page.locator('textarea[name="forum-template-field[2]"]')
+
+
+def preview_only(page, release, folder):
+    original = open_editor(page)
+    old = EXE.search(original)[1]
+    require(VERSION.search(original)[1] == release.version, "Preview requires the current forum version")
+    render(original, release, old)
+    binary = folder / "QuickDNS.exe"
+    require("sha256:" + hashlib.sha256(binary.read_bytes()).hexdigest() == release.digest,
+            "EXE changed after verification")
+    progress("Opening an isolated, unsent new-topic form")
+    page.goto(DRAFT, wait_until="domcontentloaded", referer=TOPIC)
+    field = draft_form(page)
+    page.locator('input[type="file"][multiple]').wait_for(state="attached")
+    title = page.locator('input[name="forum-template-field[0]"]')
+    require(not field.input_value() and not title.input_value() and not page.locator(EXE_ROWS).count(),
+            "Draft not empty")
+    title.fill("QuickDNS [Windows]")
+    page.locator('input[name="forum-template-field[1]"]').fill("Менеджер DNS для Windows")
+    progress("Uploading the current release to the unsent draft")
+    new = upload_exe(page, binary)
+    require(new != old, "Existing attachment reused. Leaving it unchanged")
+    try:
+        # Keep every change in the draft. Never pass the live editor to a submit action.
+        result = render(original, release, new)
+        field.fill(result)
+        progress("Rendering the draft preview")
+        page.get_by_role("button", name="Предварительный просмотр", exact=True).click()
+        page.get_by_text(f"Скачать QuickDNS {release.version} (Windows x64)", exact=True).first.wait_for()
+        require(draft_form(page).input_value() == result, "Preview text changed")
+        row(page, new).wait_for(state="attached")
+        link = page.locator(f'a[href$="/dl/post/{new}/QuickDNS.exe"]').first
+        href = urljoin(page.url, link.get_attribute("href"))
+        safe_url(href)
+        progress("Draft contains replacement attachment. Verifying downloaded SHA-256")
+        response = page.request.get(href, headers={"Referer": page.url}, timeout=30000)
+        require(response.ok and "sha256:" + hashlib.sha256(response.body()).hexdigest() == release.digest,
+                "Draft attachment could not be verified")
+        print("Draft download matches the verified GitHub EXE.")
+    finally:
+        progress("Removing only the temporary draft attachment")
+        draft_form(page).wait_for(state="attached")
+        item = row(page, new)
+        item.locator('.file-item [title="QuickDNS.exe"]').first.wait_for(state="attached")
+        draft_form(page).fill("")
+        require(not row(page, old).count(), "Original file present in draft. Cleanup stopped")
+        remove_attachment(page, item)
+        item.wait_for(state="detached")
+        print("Temporary draft attachment removed.")
+        require(open_editor(page) == original, "Live post changed during preview")
+        require(page.locator(EXE_ROWS).count() == 1, "Unexpected live attachments")
+        print("Original post, attachment ID and version unchanged.")
+
+
 def synchronize(page, release, folder, apply, backup, still_latest):
     original = open_editor(page)
     previous = VERSION.search(original)[1]
     old = EXE.search(original)[1]
     require(number(previous) <= number(release.version), "Forum is newer than GitHub")
     render(original, release, old)  # Validate the entire template before any upload.
-    exe_rows = '.forum-attach-file[data-forum-attach-file-ext="exe"]'
-    require(page.locator(exe_rows).count() == 1, "Extra or missing EXE attachments require manual review")
+    require(page.locator(EXE_ROWS).count() == 1, "Extra or missing EXE attachments require manual review")
     if previous == release.version or not apply:
         print("Current release already posted." if previous == release.version else "Dry run. No changes.")
         return
@@ -117,12 +205,7 @@ def synchronize(page, release, folder, apply, backup, still_latest):
             "EXE changed after verification")
     backup(original)
     progress("Uploading verified EXE")
-    page.locator('input[type="file"][multiple]').set_input_files(str(binary))
-    new_row = page.locator(exe_rows + f':not([data-forum-attach-file-id="{old}"])')
-    new_row.locator('.file-item [title="QuickDNS.exe"]').first.wait_for(state="visible", timeout=60000)
-    new = new_row.get_attribute("data-forum-attach-file-id") or ""
-    require(new.isdigit() and int(new) > 0 and new != old and row(page, old).count() == 1,
-            "Could not identify new upload")
+    new = upload_exe(page, binary, old)
     result = render(original, release, new)
     field = page.locator(TEXT)
     require(field.input_value() == original, "Post changed during upload")
@@ -140,9 +223,7 @@ def synchronize(page, release, folder, apply, backup, still_latest):
         previous_row = row(page, old)
         require(previous_row.locator('.file-item [title="QuickDNS.exe"]').count() == 1,
                 "Old EXE identity mismatch")
-        page.once("dialog", lambda dialog: dialog.accept() if dialog.type == "confirm" and
-                  "удал" in dialog.message.lower() else dialog.dismiss())
-        previous_row.get_by_role("button", name="Удалить прикреплённый файл").click()
+        remove_attachment(page, previous_row)
         row(page, old).wait_for(state="detached")
         require(row(page, new).count() == 1, "New upload missing during cleanup")
         save(page, result)
@@ -184,8 +265,12 @@ def main():
         context.add_cookies(cookies)
         page = context.new_page()
         page.set_default_timeout(20000)
-        synchronize(page, release, folder, apply, encrypted_backup,
-                    lambda: current_release(release))
+        if os.getenv("DRAFT_PREVIEW") == "true":
+            require(not apply, "Conflicting modes")
+            preview_only(page, release, folder)
+        else:
+            synchronize(page, release, folder, apply, encrypted_backup,
+                        lambda: current_release(release))
         browser.close()
 
 
