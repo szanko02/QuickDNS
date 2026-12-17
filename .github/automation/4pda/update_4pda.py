@@ -194,8 +194,11 @@ def verify_preview_download(page, href, release):
             require(path and "sha256:" + hashlib.sha256(path.read_bytes()).hexdigest() == release.digest,
                     "Downloaded EXE SHA-256 mismatch")
             print("Draft download matches the verified GitHub EXE.")
-        elif response and response.status in (403, 404):
-            print("Draft link is not downloadable before publication. Remote checksum unverified.")
+        elif response and (response.status in (403, 404) or
+                           (response.ok and response.headers.get("content-type", "").startswith("text/html"))):
+            safe_url(reader.url)
+            print("::warning::4PDA did not serve an EXE from the unsent draft. "
+                  "Preview only; remote SHA-256 unverified.")
         else:
             raise Stop("No downloadable EXE returned for the unsent draft")
     finally:
@@ -216,7 +219,8 @@ def preview_only(page, release, folder):
     page.get_by_role("button", name="ЗАГРУЗИТЬ", exact=True).wait_for(state="visible")
     page.locator('input[type="file"][multiple]').wait_for(state="visible")
     title = page.locator('input[name="forum-template-field[0]"]')
-    require(not field.input_value() and not title.input_value() and not page.get_by_role("button", name="Вставить файл в пост").count(),
+    require(not field.input_value() and not title.input_value()
+            and not page.get_by_role("button", name="Вставить файл в пост").count(),
             "Draft not empty")
     title.fill("QuickDNS [Windows]")
     page.locator('input[name="forum-template-field[1]"]').fill("Менеджер DNS для Windows")
@@ -234,6 +238,7 @@ def preview_only(page, release, folder):
         require(draft_form(page).input_value() == result, "Preview text changed")
         row(page, new).wait_for(state="attached")
         link = page.locator(f'a[href$="/dl/post/{new}/QuickDNS.exe"]').first
+        link.wait_for(state="visible")
         href = urljoin(page.url, link.get_attribute("href"))
         safe_url(href)
         require(EXE.findall(result) == [new] and release.changes in result, "Invalid replacement")
