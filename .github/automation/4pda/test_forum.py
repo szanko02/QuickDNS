@@ -85,7 +85,7 @@ class BrowserTest(unittest.TestCase):
             elif request.url == DRAFT:
                 page = """<input name="forum-template-field[0]"><input name="forum-template-field[1]">
                 <textarea name="forum-template-field[2]"></textarea>
-                <input type="file" multiple onchange="let d=document.querySelector('div');d.hidden=false;d.className='forum-attach-file'">
+                <input type="file" aria-label="ЗАГРУЗИТЬ" multiple onchange="let d=document.querySelector('div');d.hidden=false;d.className='forum-attach-file'">
                 <button onclick="document.querySelector('section').hidden=false">Предварительный просмотр</button>
                 <section hidden><b>Скачать QuickDNS 1.0.0 (Windows x64)</b>
                 <a href="/forum/dl/post/7/QuickDNS.exe">QuickDNS.exe</a></section>
@@ -97,7 +97,7 @@ class BrowserTest(unittest.TestCase):
                 page = "ok"
             elif url.path == "/edit":
                 page = f"""<meta charset="utf-8"><textarea name="post">{html.escape(saved[-1])}</textarea>
-                <input type="file" multiple onchange="add(4)">
+                <input type="file" aria-label="ЗАГРУЗИТЬ" multiple onchange="add(4)">
                 <button onclick="document.querySelector('p').hidden=false">Предварительный просмотр</button>
                 <p hidden>Скачать QuickDNS 1.0.1 (Windows x64)</p>
                 <input type="submit" name="dosubmit" value="Отредактировать сообщение"

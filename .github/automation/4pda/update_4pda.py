@@ -66,7 +66,8 @@ def load_editor(page):
     file_id = EXE.search(text)[1]
     progress("Waiting for attachment list and upload controls")
     row(page, file_id).locator('.file-item [title="QuickDNS.exe"]').first.wait_for(state="attached")
-    page.locator('input[type="file"][multiple]').wait_for(state="attached")
+    page.get_by_role("button", name="ЗАГРУЗИТЬ", exact=True).wait_for(state="visible")
+    page.locator('input[type="file"][multiple]').wait_for(state="visible")
     for action in ("Предварительный просмотр", "Отредактировать сообщение"):
         require(page.get_by_role("button", name=action, exact=True).count() == 1, "Edit form unavailable")
     print(f"Authenticated editor verified. QuickDNS {VERSION.search(text)[1]} and EXE present.")
@@ -106,7 +107,7 @@ DRAFT = "https://4pda.to/forum/index.php?act=zfw&f=1197"
 
 
 def upload_exe(page, binary, old=None):
-    existing = page.locator(".forum-attach-file").count()
+    existing = page.get_by_role("button", name="Вставить файл в пост").count()
     statuses = []
 
     def upload_status(response):
@@ -119,9 +120,11 @@ def upload_exe(page, binary, old=None):
         selector += f':not([data-forum-attach-file-id="{old}"])'
     new_row = page.locator(selector)
     try:
+        progress("Selecting file with the initialized upload control")
         with page.expect_file_chooser(timeout=6000) as pending:
             page.locator('input[type="file"][multiple]').click(force=True)
         pending.value.set_files(str(binary))
+        progress("Waiting for forum to acknowledge upload")
         page.get_by_role("button", name="Вставить файл в пост").nth(existing).wait_for(timeout=25000)
     finally:
         page.remove_listener("response", upload_status)
@@ -181,9 +184,10 @@ def preview_only(page, release, folder):
     progress("Opening an isolated, unsent new-topic form")
     page.goto(DRAFT, wait_until="domcontentloaded", referer=TOPIC)
     field = draft_form(page)
-    page.locator('input[type="file"][multiple]').wait_for(state="attached")
+    page.get_by_role("button", name="ЗАГРУЗИТЬ", exact=True).wait_for(state="visible")
+    page.locator('input[type="file"][multiple]').wait_for(state="visible")
     title = page.locator('input[name="forum-template-field[0]"]')
-    require(not field.input_value() and not title.input_value() and not page.locator(".forum-attach-file").count(),
+    require(not field.input_value() and not title.input_value() and not page.get_by_role("button", name="Вставить файл в пост").count(),
             "Draft not empty")
     title.fill("QuickDNS [Windows]")
     page.locator('input[name="forum-template-field[1]"]').fill("Менеджер DNS для Windows")
