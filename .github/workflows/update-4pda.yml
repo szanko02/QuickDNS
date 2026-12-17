@@ -22,9 +22,9 @@ jobs:
           persist-credentials: false
       - name: Install browser automation
         run: |
-          python3 -m venv "$RUNNER_TEMP/forum-venv"
+          /usr/bin/python3.12 -m venv "$RUNNER_TEMP/forum-venv"
           echo "$RUNNER_TEMP/forum-venv/bin" >> "$GITHUB_PATH"
-          "$RUNNER_TEMP/forum-venv/bin/pip" install --only-binary=:all: playwright==1.66.0 greenlet==3.5.6
+          "$RUNNER_TEMP/forum-venv/bin/pip" install --only-binary=:all: --require-hashes -r scripts/requirements-4pda-linux.txt
           google-chrome --version
       - name: Check forum access
         env:
