@@ -5,7 +5,7 @@ import os
 import subprocess
 import sys
 from pathlib import Path
-from urllib.parse import parse_qs, urlsplit
+from urllib.parse import parse_qs, urljoin, urlsplit
 
 from playwright.sync_api import TimeoutError as BrowserTimeout, sync_playwright
 
@@ -50,13 +50,15 @@ def load_editor(page):
     button = page.locator(EDIT)
     require(button.is_visible(), "Signed in but no edit access to the first post")
     progress("Signed in. Opening full editor for the first post")
-    button.click(no_wait_after=True)
-    progress("Checking full edit link")
-    link = page.get_by_role("link", name="Полное редактирование", exact=True)
-    params = parse_qs(urlsplit(link.get_attribute("href")).query)
+    # The edit button is also a regular URL. Following it avoids a race with
+    # the popup menu initialization while the rest of the topic loads.
+    href = urljoin(TOPIC, button.get_attribute("href") or "")
+    safe_url(href)
+    params = parse_qs(urlsplit(href).query)
     require(params.get("t") == [TOPIC_ID] and params.get("p") == [POST_ID], "Wrong edit target")
     progress("Waiting for the BBCode editor")
-    link.click(no_wait_after=True)
+    response = page.goto(href, wait_until="domcontentloaded", referer=TOPIC)
+    require(response and response.ok, "Editor not accessible")
     text = page.locator(TEXT).input_value()
     safe_url(page.url)
     require(len(VERSION.findall(text)) == 1 and len(EXE.findall(text)) == 1, "Unexpected post format")

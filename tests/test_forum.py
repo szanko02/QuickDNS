@@ -80,7 +80,7 @@ class BrowserTest(unittest.TestCase):
                 page = f"""<a href="#">Выход</a>
                 <div id="pb-{POST_ID}-r2">QuickDNS {VERSION.search(saved[-1])[1]}
                 <a href="/forum/dl/post/{attachment}/QuickDNS.exe">EXE</a></div>
-                <a id="{EDIT[1:]}" href="#">Изменить</a>
+                <a id="{EDIT[1:]}" href="/edit?t={TOPIC_ID}&p={POST_ID}">Изменить</a>
                 <a href="/edit?t={TOPIC_ID}&p={POST_ID}">Полное редактирование</a>"""
             elif url.path == "/edit":
                 page = f"""<meta charset="utf-8"><textarea name="post">{html.escape(saved[-1])}</textarea>
