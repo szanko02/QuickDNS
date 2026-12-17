@@ -38,11 +38,22 @@ def safe_url(url):
     return parse_qs(parsed.query)
 
 
+def status(page, response):
+    code = response.status if response else 0
+    text = page.locator("body").inner_text().lower()[:3000]
+    if "captcha" in text or "капч" in text or "cloudflare" in text or "just a moment" in text:
+        return f"HTTP {code}, challenge"
+    if page.locator(f"#pb-{POST_ID}-r2").count():
+        return f"HTTP {code}, topic visible"
+    return f"HTTP {code}, topic unavailable"
+
+
 def open_editor(page):
     progress("Opening the QuickDNS topic")
     response = page.goto(TOPIC, wait_until="domcontentloaded")
     safe_url(page.url)
-    require(response and response.ok, f"Topic HTTP {response.status if response else 'unknown'}")
+    print("Forum session:", status(page, response))
+    require(response and response.ok, "Forum denied access")
     require(page.locator(f"#pb-{POST_ID}-r2").count() == 1, "Topic unavailable or challenge page")
     print("Topic accessible (HTTP 200).")
     require(page.get_by_role("link", name="Выход", exact=True).count(), "Session not recognized by 4PDA")
@@ -72,6 +83,11 @@ def main():
     require(cookies and all(c["domain"].lstrip(".") == "4pda.to" for c in cookies), "Invalid forum session")
     with sync_playwright() as pw:
         browser = pw.chromium.launch(channel="chrome")
+        guest = browser.new_page(locale="ru-RU")
+        progress("Checking public topic availability")
+        resp = guest.goto(TOPIC, wait_until="domcontentloaded")
+        print("Guest:", status(guest, resp))
+        guest.close()
         context = browser.new_context(locale="ru-RU", service_workers="block")
         context.add_cookies(cookies)
         page = context.new_page()

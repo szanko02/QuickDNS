@@ -2,6 +2,12 @@ name: QuickDNS on 4PDA
 
 on:
   workflow_dispatch:
+    inputs:
+      platform:
+        description: Browser host for the read-only check
+        type: choice
+        options: [ubuntu-24.04, windows-2025]
+        default: ubuntu-24.04
 
 permissions:
   contents: read
@@ -14,18 +20,17 @@ jobs:
   forum:
     if: github.repository == 'szanko02/QuickDNS' && github.ref == 'refs/heads/main'
     environment: forum-4pda
-    runs-on: ubuntu-24.04
+    runs-on: ${{ inputs.platform == 'windows-2025' && 'windows-2025' || 'ubuntu-24.04' }}
     timeout-minutes: 8
     steps:
       - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6
         with:
           persist-credentials: false
+      - uses: actions/setup-python@ece7cb06caefa5fff74198d8649806c4678c61a1 # v6
+        with:
+          python-version: '3.12'
       - name: Install browser automation
-        run: |
-          /usr/bin/python3.12 -m venv "$RUNNER_TEMP/forum-venv"
-          echo "$RUNNER_TEMP/forum-venv/bin" >> "$GITHUB_PATH"
-          "$RUNNER_TEMP/forum-venv/bin/pip" install --only-binary=:all: --require-hashes -r scripts/requirements-4pda-linux.txt
-          google-chrome --version
+        run: python -m pip install --only-binary=:all: --require-hashes -r scripts/requirements-4pda.txt
       - name: Check forum access
         env:
           FORUM_SESSION: ${{ secrets.FORUM_SESSION }}
