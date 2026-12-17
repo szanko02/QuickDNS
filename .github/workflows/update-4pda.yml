@@ -30,7 +30,7 @@ jobs:
         with:
           python-version: '3.12'
       - name: Install browser automation
-        run: python -m pip install --only-binary=:all: --require-hashes -r scripts/requirements-4pda.txt
+        run: python -m pip install --only-binary=":all:" --require-hashes -r scripts/requirements-4pda.txt
       - name: Check forum access
         env:
           FORUM_SESSION: ${{ secrets.FORUM_SESSION }}
