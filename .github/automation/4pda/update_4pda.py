@@ -106,11 +106,36 @@ DRAFT = "https://4pda.to/forum/index.php?act=zfw&f=1197"
 
 
 def upload_exe(page, binary, old=None):
-    page.locator('input[type="file"][multiple]').set_input_files(str(binary))
-    selector = EXE_ROWS + (f':not([data-forum-attach-file-id="{old}"])' if old else '')
+    existing = page.locator(".forum-attach-file").count()
+    statuses = []
+
+    def upload_status(response):
+        if response.request.method == "POST" and urlsplit(response.url).hostname == "4pda.to":
+            statuses.append(response.status)
+
+    page.on("response", upload_status)
+    selector = '.forum-attach-file:has([title="QuickDNS.exe"])'
+    if old:
+        selector += f':not([data-forum-attach-file-id="{old}"])'
     new_row = page.locator(selector)
-    new_row.locator('.file-item [title="QuickDNS.exe"]').first.wait_for(state="visible", timeout=60000)
+    try:
+        page.locator('input[type="file"][multiple]').set_input_files(str(binary))
+        new_row.locator('.file-item').first.wait_for(state="visible", timeout=45000)
+    finally:
+        page.remove_listener("response", upload_status)
+        count = page.locator(".forum-attach-file").count()
+        print(f"Forum POST statuses {statuses}, file rows {existing} -> {count}, matches {new_row.count()}")
     new = new_row.get_attribute("data-forum-attach-file-id") or ""
+    if not new.isdigit() or int(new) < 1:
+        progress("Reading attachment ID from the forum insert button")
+        field = page.locator(TEXT) if old else draft_form(page)
+        previous = field.input_value()
+        field.press("Control+End")
+        new_row.get_by_role("button", name="Вставить файл в пост").click()
+        ids = set(EXE.findall(field.input_value())) - {old}
+        field.fill(previous)
+        require(len(ids) == 1, "No unique inserted attachment")
+        new = ids.pop()
     require(new.isdigit() and int(new) > 0 and new != old and (not old or row(page, old).count() == 1),
             "Could not identify new upload")
     return new
@@ -150,7 +175,7 @@ def preview_only(page, release, folder):
     field = draft_form(page)
     page.locator('input[type="file"][multiple]').wait_for(state="attached")
     title = page.locator('input[name="forum-template-field[0]"]')
-    require(not field.input_value() and not title.input_value() and not page.locator(EXE_ROWS).count(),
+    require(not field.input_value() and not title.input_value() and not page.locator(".forum-attach-file").count(),
             "Draft not empty")
     title.fill("QuickDNS [Windows]")
     page.locator('input[name="forum-template-field[1]"]').fill("Менеджер DNS для Windows")
@@ -164,6 +189,7 @@ def preview_only(page, release, folder):
         progress("Rendering the draft preview")
         page.get_by_role("button", name="Предварительный просмотр", exact=True).click()
         page.get_by_text(f"Скачать QuickDNS {release.version} (Windows x64)", exact=True).first.wait_for()
+        progress("Checking draft attachment and rendered text")
         require(draft_form(page).input_value() == result, "Preview text changed")
         row(page, new).wait_for(state="attached")
         link = page.locator(f'a[href$="/dl/post/{new}/QuickDNS.exe"]').first
@@ -177,10 +203,10 @@ def preview_only(page, release, folder):
     finally:
         progress("Removing only the temporary draft attachment")
         draft_form(page).wait_for(state="attached")
-        item = row(page, new)
+        item = page.locator('.forum-attach-file:has([title="QuickDNS.exe"])')
         item.locator('.file-item [title="QuickDNS.exe"]').first.wait_for(state="attached")
         draft_form(page).fill("")
-        require(not row(page, old).count(), "Original file present in draft. Cleanup stopped")
+        require(item.count() == 1 and not row(page, old).count(), "Original file present in draft. Cleanup stopped")
         remove_attachment(page, item)
         item.wait_for(state="detached")
         print("Temporary draft attachment removed.")
