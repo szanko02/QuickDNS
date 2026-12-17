@@ -110,7 +110,7 @@ def upload_exe(page, binary, old=None):
     statuses = []
 
     def upload_status(response):
-        if response.request.method == "POST" and urlsplit(response.url).hostname == "4pda.to":
+        if response.request.method == "POST":
             statuses.append(response.status)
 
     page.on("response", upload_status)
@@ -119,12 +119,20 @@ def upload_exe(page, binary, old=None):
         selector += f':not([data-forum-attach-file-id="{old}"])'
     new_row = page.locator(selector)
     try:
-        page.locator('input[type="file"][multiple]').set_input_files(str(binary))
-        new_row.locator('.file-item').first.wait_for(state="visible", timeout=45000)
+        with page.expect_file_chooser(timeout=6000) as pending:
+            page.locator('input[type="file"][multiple]').click(force=True)
+        pending.value.set_files(str(binary))
+        page.get_by_role("button", name="Вставить файл в пост").nth(existing).wait_for(timeout=25000)
     finally:
         page.remove_listener("response", upload_status)
         count = page.locator(".forum-attach-file").count()
         print(f"Forum POST statuses {statuses}, file rows {existing} -> {count}, matches {new_row.count()}")
+        text = page.locator("body").inner_text().lower()
+        print("Upload indicators:", [s for s in ("quickdns.exe", "загрузить", "ошибка", "запрещ", "слишком",
+              "недостаточно", "недопустим", "не удалось", "расширение", "превыш", "капч", "доступ") if s in text])
+        print("Insert buttons:", page.get_by_role("button", name="Вставить файл в пост").count())
+    if not new_row.count() and old is None:
+        new_row = page.get_by_role("button", name="Вставить файл в пост").locator("xpath=../..")
     new = new_row.get_attribute("data-forum-attach-file-id") or ""
     if not new.isdigit() or int(new) < 1:
         progress("Reading attachment ID from the forum insert button")
@@ -203,12 +211,12 @@ def preview_only(page, release, folder):
     finally:
         progress("Removing only the temporary draft attachment")
         draft_form(page).wait_for(state="attached")
-        item = page.locator('.forum-attach-file:has([title="QuickDNS.exe"])')
-        item.locator('.file-item [title="QuickDNS.exe"]').first.wait_for(state="attached")
+        item = page.get_by_role("button", name="Удалить прикреплённый файл").locator("xpath=..")
+        item.first.wait_for(state="attached")
         draft_form(page).fill("")
         require(item.count() == 1 and not row(page, old).count(), "Original file present in draft. Cleanup stopped")
         remove_attachment(page, item)
-        item.wait_for(state="detached")
+        page.get_by_role("button", name="Удалить прикреплённый файл").wait_for(state="hidden")
         print("Temporary draft attachment removed.")
         require(open_editor(page) == original, "Live post changed during preview")
         require(page.locator(EXE_ROWS).count() == 1, "Unexpected live attachments")

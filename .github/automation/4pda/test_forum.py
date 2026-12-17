@@ -91,7 +91,7 @@ class BrowserTest(unittest.TestCase):
                 <a href="/forum/dl/post/7/QuickDNS.exe">QuickDNS.exe</a></section>
                 <div hidden class="pending" data-forum-attach-file-id="7" data-forum-attach-file-ext="exe">
                 <div class="file-item"><span title="QuickDNS.exe">QuickDNS.exe</span></div>
-                <button onclick="fetch('/discard').then(()=>this.parentElement.remove())">Удалить прикреплённый файл</button></div>"""
+                <button>Вставить файл в пост</button><button onclick="fetch('/discard').then(()=>this.parentElement.remove())">Удалить прикреплённый файл</button></div>"""
             elif url.path == "/discard":
                 draft_removed.append(True)
                 page = "ok"
@@ -108,7 +108,7 @@ class BrowserTest(unittest.TestCase):
                   div.className='forum-attach-file'
                   div.setAttribute('data-forum-attach-file-ext','exe')
                   div.setAttribute('data-forum-attach-file-id',id)
-                  div.innerHTML='<div class="file-item"><span title="QuickDNS.exe">EXE</span></div><button>Удалить прикреплённый файл</button>'
+                  div.innerHTML='<div class="file-item"><span title="QuickDNS.exe">EXE</span></div><button>Удалить прикреплённый файл</button><button>Вставить файл в пост</button>'
                   div.querySelector('button').onclick=()=>{{if(confirm('Удалить?')){{fetch('/delete/'+id);div.remove()}}}}
                   document.body.append(div)
                 }}
