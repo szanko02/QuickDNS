@@ -64,7 +64,13 @@ jobs:
           BACKUP_CERT: ${{ vars.BACKUP_CERT }}
           PUBLISH: ${{ github.event_name == 'workflow_run' || inputs.mode == 'publish' }}
           FORUM_SESSION: ${{ secrets.FORUM_SESSION }}
-        run: python scripts/update_4pda.py
+        shell: bash
+        run: |
+          if [[ "$RUNNER_OS" == Linux ]]; then
+            xvfb-run -a python scripts/update_4pda.py
+          else
+            python scripts/update_4pda.py
+          fi
       - name: Retain encrypted post backup
         if: always()
         uses: actions/upload-artifact@b7c566a772e6b6bfb58ed0dc250532a479d7789f # v6

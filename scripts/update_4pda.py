@@ -158,7 +158,7 @@ def main():
     print(f"Verified QuickDNS {release.version}")
     apply = os.getenv("PUBLISH") == "true"
     with sync_playwright() as pw:
-        browser = pw.chromium.launch(channel="chrome")
+        browser = pw.chromium.launch(channel="chrome", headless=False)
         if not apply:
             guest = browser.new_page(locale="ru-RU")
             progress("Checking public topic availability")
