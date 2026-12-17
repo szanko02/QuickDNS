@@ -26,6 +26,7 @@ Makefile
 *.zip
 
 # Temp files
+__pycache__/
 *.log
 *.tmp
 *.old
