@@ -11,7 +11,6 @@ from urllib.parse import urlsplit
 from playwright.sync_api import sync_playwright
 
 from forum_release import EXE, ROOT, VERSION, Release, Stop, notes, prepare, render, verify
-from unittest.mock import patch
 from update_4pda import DRAFT, preview_only, EDIT, POST_ID, TOPIC, TOPIC_ID, synchronize
 
 INITIAL = f"""[attachment="1:icon.png"] [b]QuickDNS 1.0.0[/b] от 01.01.2026
@@ -92,6 +91,9 @@ class BrowserTest(unittest.TestCase):
                 <div hidden class="pending" data-forum-attach-file-id="7" data-forum-attach-file-ext="exe">
                 <div class="file-item"><span title="QuickDNS.exe">QuickDNS.exe</span></div>
                 <button>Вставить файл в пост</button><button onclick="fetch('/discard').then(()=>this.parentElement.remove())">Удалить прикреплённый файл</button></div>"""
+            elif url.path == "/forum/dl/post/7/QuickDNS.exe":
+                return route.fulfill(body=DATA, content_type="application/octet-stream",
+                                     headers={"Content-Disposition": "attachment; filename=QuickDNS.exe"})
             elif url.path == "/discard":
                 draft_removed.append(True)
                 page = "ok"
@@ -129,15 +131,14 @@ class BrowserTest(unittest.TestCase):
             folder = Path(work)
             (folder / "QuickDNS.exe").write_bytes(DATA)
             browser = pw.chromium.launch(channel="chrome")
-            page = browser.new_page()
-            page.route("**/*", serve)
+            context = browser.new_context()
+            page = context.new_page()
+            context.route("**/*", serve)
             page.set_default_timeout(4000)
             same = Release("1.0.0", "01.01.2026", NEXT.changes, NEXT.digest)
-            with patch.object(type(page.request), "get") as download, contextlib.redirect_stdout(io.StringIO()):
-                download.return_value.ok = True
-                download.return_value.body.return_value = DATA
+            with contextlib.redirect_stdout(io.StringIO()) as log:
                 preview_only(page, same, folder)
-                download.assert_called_once()
+            self.assertIn("Draft download matches", log.getvalue())
             self.assertEqual(draft_removed, [True])
             self.assertEqual(saved, [INITIAL])
             self.assertEqual(removed, [])

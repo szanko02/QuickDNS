@@ -7,7 +7,7 @@ import sys
 from pathlib import Path
 from urllib.parse import parse_qs, urljoin, urlsplit
 
-from playwright.sync_api import TimeoutError as BrowserTimeout, sync_playwright
+from playwright.sync_api import Error as BrowserError, TimeoutError as BrowserTimeout, sync_playwright
 
 from forum_release import EXE, VERSION, Release, Stop, current_release, number, render, require
 from login_4pda import EDIT, TOPIC
@@ -130,10 +130,6 @@ def upload_exe(page, binary, old=None):
         page.remove_listener("response", upload_status)
         count = page.locator(".forum-attach-file").count()
         print(f"Forum POST statuses {statuses}, file rows {existing} -> {count}, matches {new_row.count()}")
-        text = page.locator("body").inner_text().lower()
-        print("Upload indicators:", [s for s in ("quickdns.exe", "загрузить", "ошибка", "запрещ", "слишком",
-              "недостаточно", "недопустим", "не удалось", "расширение", "превыш", "капч", "доступ") if s in text])
-        print("Insert buttons:", page.get_by_role("button", name="Вставить файл в пост").count())
     if not new_row.count() and old is None:
         new_row = page.get_by_role("button", name="Вставить файл в пост").locator("xpath=../..")
     new = new_row.get_attribute("data-forum-attach-file-id") or ""
@@ -173,6 +169,39 @@ def draft_form(page):
     return page.locator('textarea[name="forum-template-field[2]"]')
 
 
+def verify_preview_download(page, href, release):
+    # Keep the draft open for cleanup if 4PDA returns a page instead of a download.
+    reader = page.context.new_page()
+    downloads = []
+    reader.on("download", downloads.append)
+    try:
+        try:
+            response = reader.goto(href, referer=page.url, wait_until="domcontentloaded", timeout=25000)
+        except BrowserError as exc:
+            if "ERR_ABORTED" not in str(exc) and "Download is starting" not in str(exc):
+                raise
+            response = None
+        if response:
+            print(f"Preview download HTTP {response.status}, content type "
+                  f"{response.headers.get('content-type', '').split(';')[0][:50]}")
+        if not downloads and (not response or response.ok):
+            try:
+                reader.wait_for_event("download", timeout=6000)
+            except BrowserTimeout:
+                pass
+        if downloads:
+            path = downloads[0].path()
+            require(path and "sha256:" + hashlib.sha256(path.read_bytes()).hexdigest() == release.digest,
+                    "Downloaded EXE SHA-256 mismatch")
+            print("Draft download matches the verified GitHub EXE.")
+        elif response and response.status in (403, 404):
+            print("Draft link is not downloadable before publication. Remote checksum unverified.")
+        else:
+            raise Stop("No downloadable EXE returned for the unsent draft")
+    finally:
+        reader.close()
+
+
 def preview_only(page, release, folder):
     original = open_editor(page)
     old = EXE.search(original)[1]
@@ -207,11 +236,10 @@ def preview_only(page, release, folder):
         link = page.locator(f'a[href$="/dl/post/{new}/QuickDNS.exe"]').first
         href = urljoin(page.url, link.get_attribute("href"))
         safe_url(href)
+        require(EXE.findall(result) == [new] and release.changes in result, "Invalid replacement")
+        print("Release notes, version and replacement EXE tag match the preview.")
         progress("Draft contains replacement attachment. Verifying downloaded SHA-256")
-        response = page.request.get(href, headers={"Referer": page.url}, timeout=30000)
-        require(response.ok and "sha256:" + hashlib.sha256(response.body()).hexdigest() == release.digest,
-                "Draft attachment could not be verified")
-        print("Draft download matches the verified GitHub EXE.")
+        verify_preview_download(page, href, release)
     finally:
         progress("Removing only the temporary draft attachment")
         draft_form(page).wait_for(state="attached")
