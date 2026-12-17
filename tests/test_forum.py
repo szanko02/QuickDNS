@@ -1,4 +1,6 @@
 """Offline release and browser tests. No credentials or live forum requests."""
+import contextlib
+import io
 import hashlib
 import html
 import sys
@@ -118,7 +120,8 @@ class BrowserTest(unittest.TestCase):
             page.route("**/*", serve)
             page.set_default_timeout(4000)
             for apply in [False, True, True]:
-                synchronize(page, NEXT, folder, apply, backups.append, lambda: True)
+                with contextlib.redirect_stdout(io.StringIO()):
+                    synchronize(page, NEXT, folder, apply, backups.append, lambda: True)
                 if not apply:
                     self.assertEqual(saved, [INITIAL])
             browser.close()

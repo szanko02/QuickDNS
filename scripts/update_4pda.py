@@ -3,14 +3,13 @@ import hashlib
 import json
 import os
 import subprocess
-from pathlib import Path
-from forum_release import Release, current_release
 import sys
+from pathlib import Path
 from urllib.parse import parse_qs, urlsplit
 
 from playwright.sync_api import sync_playwright
 
-from forum_release import EXE, VERSION, Stop, number, render, require
+from forum_release import EXE, VERSION, Release, Stop, current_release, number, render, require
 from login_4pda import EDIT, TOPIC
 
 POST_ID = "146544664"
@@ -28,7 +27,6 @@ def progress(message):
 def safe_url(url):
     parsed = urlsplit(url)
     require(parsed.scheme == "https" and parsed.netloc == "4pda.to", "Unexpected forum origin")
-    return parse_qs(parsed.query)
 
 
 def status(page, response):
@@ -48,7 +46,6 @@ def open_editor(page):
     print("Forum session:", status(page, response))
     require(response and response.ok, "Forum denied access")
     require(page.locator(f"#pb-{POST_ID}-r2").count() == 1, "Topic unavailable or challenge page")
-    print("Topic accessible (HTTP 200).")
     require(page.get_by_role("link", name="Выход", exact=True).count(), "Session not recognized by 4PDA")
     button = page.locator(EDIT)
     require(button.is_visible(), "Signed in but no edit access to the first post")
@@ -62,9 +59,10 @@ def open_editor(page):
     safe_url(page.url)
     require(len(VERSION.findall(text)) == 1 and len(EXE.findall(text)) == 1, "Unexpected post format")
     file_id = EXE.search(text)[1]
-    page.locator(f'.forum-attach-file[data-forum-attach-file-id="{file_id}"] '
-                 '.file-item [title="QuickDNS.exe"]').first.wait_for(state="attached")
-    require(page.locator('input[name="dosubmit"]').count() == 1, "Edit form unavailable")
+    row(page, file_id).locator('.file-item [title="QuickDNS.exe"]').first.wait_for(state="attached")
+    require(page.locator('input[type="file"][multiple]').count() == 1, "Upload control unavailable")
+    for action in ("Предварительный просмотр", "Отредактировать сообщение"):
+        require(page.get_by_role("button", name=action, exact=True).count() == 1, "Edit form unavailable")
     print(f"Authenticated editor verified. QuickDNS {VERSION.search(text)[1]} and EXE present.")
     return text
 
@@ -93,6 +91,8 @@ def synchronize(page, release, folder, apply, backup, still_latest):
     old = EXE.search(original)[1]
     require(number(previous) <= number(release.version), "Forum is newer than GitHub")
     render(original, release, old)  # Validate the entire template before any upload.
+    exe_rows = '.forum-attach-file[data-forum-attach-file-ext="exe"]'
+    require(page.locator(exe_rows).count() == 1, "Extra or missing EXE attachments require manual review")
     if previous == release.version or not apply:
         print("Current release already posted." if previous == release.version else "Dry run. No changes.")
         return
@@ -102,8 +102,6 @@ def synchronize(page, release, folder, apply, backup, still_latest):
             "EXE changed after verification")
     backup(original)
     progress("Uploading verified EXE")
-    exe_rows = '.forum-attach-file[data-forum-attach-file-ext="exe"]'
-    require(page.locator(exe_rows).count() == 1, "Extra EXE attachments require manual review")
     page.locator('input[type="file"][multiple]').set_input_files(str(binary))
     new_row = page.locator(exe_rows + f':not([data-forum-attach-file-id="{old}"])')
     new_row.locator('.file-item [title="QuickDNS.exe"]').first.wait_for(state="visible", timeout=60000)
@@ -133,6 +131,8 @@ def synchronize(page, release, folder, apply, backup, still_latest):
         row(page, old).wait_for(state="detached")
         require(row(page, new).count() == 1, "New upload missing during cleanup")
         save(page, result)
+        require(not page.locator(f'#pb-{POST_ID}-r2 a[href$="/dl/post/{old}/QuickDNS.exe"]').count(),
+                "Superseded link still present")
     print("Forum update verified.")
 
 

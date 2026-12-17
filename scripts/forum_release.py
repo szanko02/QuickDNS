@@ -1,12 +1,12 @@
 """Prepare a verified public QuickDNS release. Do not execute downloaded assets."""
 import hashlib
-import os
 import json
+import os
 import re
 import subprocess
 from dataclasses import asdict, dataclass
-from pathlib import Path
 from datetime import datetime, timedelta, timezone
+from pathlib import Path
 
 REPO = "szanko02/QuickDNS"
 ROOT = f"https://github.com/{REPO}/releases/download/"
