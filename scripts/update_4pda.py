@@ -7,7 +7,7 @@ import sys
 from pathlib import Path
 from urllib.parse import parse_qs, urlsplit
 
-from playwright.sync_api import sync_playwright
+from playwright.sync_api import TimeoutError as BrowserTimeout, sync_playwright
 
 from forum_release import EXE, VERSION, Release, Stop, current_release, number, render, require
 from login_4pda import EDIT, TOPIC
@@ -39,7 +39,7 @@ def status(page, response):
     return f"HTTP {code}, topic unavailable"
 
 
-def open_editor(page):
+def load_editor(page):
     progress("Opening the QuickDNS topic")
     response = page.goto(TOPIC, wait_until="domcontentloaded")
     safe_url(page.url)
@@ -50,21 +50,34 @@ def open_editor(page):
     button = page.locator(EDIT)
     require(button.is_visible(), "Signed in but no edit access to the first post")
     progress("Signed in. Opening full editor for the first post")
-    button.click()
+    button.click(no_wait_after=True)
+    progress("Checking full edit link")
     link = page.get_by_role("link", name="Полное редактирование", exact=True)
     params = parse_qs(urlsplit(link.get_attribute("href")).query)
     require(params.get("t") == [TOPIC_ID] and params.get("p") == [POST_ID], "Wrong edit target")
-    link.click()
+    progress("Waiting for the BBCode editor")
+    link.click(no_wait_after=True)
     text = page.locator(TEXT).input_value()
     safe_url(page.url)
     require(len(VERSION.findall(text)) == 1 and len(EXE.findall(text)) == 1, "Unexpected post format")
     file_id = EXE.search(text)[1]
+    progress("Waiting for attachment list and upload controls")
     row(page, file_id).locator('.file-item [title="QuickDNS.exe"]').first.wait_for(state="attached")
-    require(page.locator('input[type="file"][multiple]').count() == 1, "Upload control unavailable")
+    page.locator('input[type="file"][multiple]').wait_for(state="attached")
     for action in ("Предварительный просмотр", "Отредактировать сообщение"):
         require(page.get_by_role("button", name=action, exact=True).count() == 1, "Edit form unavailable")
     print(f"Authenticated editor verified. QuickDNS {VERSION.search(text)[1]} and EXE present.")
     return text
+
+
+def open_editor(page):
+    # Only retry read-only navigation. Never replay a file upload, save or deletion.
+    try:
+        return load_editor(page)
+    except BrowserTimeout:
+        print(f"Timed out while {stage}. Reopening editor once.")
+        safe_url(page.url)
+        return load_editor(page)
 
 
 def row(page, file_id):
